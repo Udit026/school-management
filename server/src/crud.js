@@ -1,0 +1,116 @@
+// Generic, permission-aware CRUD router factory
+const express = require('express');
+const { query, one } = require('./db');
+const { perm } = require('./auth');
+
+const clean = (v) => (v === '' || v === undefined ? null : typeof v === 'string' ? v.trim() : v);
+const int = (v, def, min, max) => { const n = parseInt(v, 10); return Math.min(Math.max(Number.isFinite(n) ? n : def, min), max); };
+
+function buildList(res, q) {
+  const params = [];
+  const where = [];
+  if (q.q && res.search && res.search.length) {
+    params.push(`%${q.q}%`);
+    where.push('(' + res.search.map((c) => `CAST(${c} AS TEXT) ILIKE $${params.length}`).join(' OR ') + ')');
+  }
+  for (const [key, col] of Object.entries(res.filters || {})) {
+    if (q[key] !== undefined && q[key] !== '') {
+      params.push(q[key]);
+      where.push(`${col} = $${params.length}`);
+    }
+  }
+  if (res.dateCol) {
+    if (q.from) { params.push(q.from); where.push(`${res.dateCol} >= $${params.length}`); }
+    if (q.to) { params.push(q.to); where.push(`${res.dateCol} <= $${params.length}`); }
+  }
+  if (res.baseWhere) where.push(res.baseWhere);
+  const limit = int(q.limit, 50, 1, 2000);
+  const page = int(q.page, 1, 1, 100000);
+  let sql = `SELECT * , COUNT(*) OVER() AS __total FROM (${res.list}) AS t`;
+  if (where.length) sql += ' WHERE ' + where.join(' AND ');
+  sql += ` ORDER BY ${res.order || 't.id DESC'} LIMIT ${limit} OFFSET ${(page - 1) * limit}`;
+  return { sql, params };
+}
+
+const notAllowed = (resp, what) => resp.status(405).json({ error: `Records here cannot be ${what} directly` });
+
+// res options: table, module, fields, createOnly (fields accepted only when creating), list, search, filters, order, dateCol,
+// beforeSave(data, req, id), afterSave(row, req, mode), beforeDelete(id, req), noCreate / noUpdate / noDelete
+function crudRouter(res) {
+  const r = express.Router();
+  const viewMw = res.viewMw || perm(res.module);
+  const editMw = perm(res.module, true);
+  const pick = (body, creating) => {
+    const data = {};
+    for (const f of res.fields) if (f in body && (creating || !(res.createOnly || []).includes(f))) data[f] = clean(body[f]);
+    return data;
+  };
+
+  r.get('/', viewMw, async (req, resp, next) => {
+    try {
+      const { sql, params } = buildList(res, req.query);
+      const { rows } = await query(sql, params);
+      const total = rows.length ? rows[0].__total : 0;
+      rows.forEach((x) => delete x.__total);
+      resp.json({ rows, total });
+    } catch (e) { next(e); }
+  });
+
+  r.get('/:id', viewMw, async (req, resp, next) => {
+    try {
+      const row = await one(`SELECT * FROM (${res.list}) AS t WHERE t.id = $1`, [req.params.id]);
+      if (!row) return resp.status(404).json({ error: 'Not found' });
+      resp.json(row);
+    } catch (e) { next(e); }
+  });
+
+  r.post('/', editMw, async (req, resp, next) => {
+    try {
+      if (res.noCreate) return notAllowed(resp, 'added');
+      let data = pick(req.body || {}, true);
+      if (res.beforeSave) data = await res.beforeSave(data, req, null);
+      const keys = Object.keys(data);
+      if (!keys.length) return resp.status(400).json({ error: 'No data' });
+      const row = await one(
+        `INSERT INTO ${res.table} (${keys.join(',')}) VALUES (${keys.map((_, i) => '$' + (i + 1)).join(',')}) RETURNING *`,
+        keys.map((k) => data[k])
+      );
+      if (res.afterSave) await res.afterSave(row, req, 'create');
+      resp.status(201).json(row);
+    } catch (e) { next(e); }
+  });
+
+  r.put('/:id', editMw, async (req, resp, next) => {
+    try {
+      if (res.noUpdate) return notAllowed(resp, 'edited');
+      const exists = await one(`SELECT id FROM ${res.table} WHERE id=$1`, [req.params.id]);
+      if (!exists) return resp.status(404).json({ error: 'Not found' });
+      let data = pick(req.body || {}, false);
+      if (res.beforeSave) data = await res.beforeSave(data, req, req.params.id);
+      const keys = Object.keys(data);
+      if (!keys.length) return resp.status(400).json({ error: 'No data' });
+      const row = await one(
+        `UPDATE ${res.table} SET ${keys.map((k, i) => `${k}=$${i + 1}`).join(', ')} WHERE id=$${keys.length + 1} RETURNING *`,
+        [...keys.map((k) => data[k]), req.params.id]
+      );
+      if (!row) return resp.status(404).json({ error: 'Not found' });
+      if (res.afterSave) await res.afterSave(row, req, 'update');
+      resp.json(row);
+    } catch (e) { next(e); }
+  });
+
+  r.delete('/:id', editMw, async (req, resp, next) => {
+    try {
+      if (res.noDelete) return notAllowed(resp, 'deleted');
+      const exists = await one(`SELECT id FROM ${res.table} WHERE id=$1`, [req.params.id]);
+      if (!exists) return resp.status(404).json({ error: 'Not found' });
+      if (res.beforeDelete) await res.beforeDelete(req.params.id, req);
+      await query(`DELETE FROM ${res.table} WHERE id=$1`, [req.params.id]);
+      resp.json({ ok: true });
+    } catch (e) { next(e); }
+  });
+
+  return r;
+}
+
+module.exports = { crudRouter, buildList };

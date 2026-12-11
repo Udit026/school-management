@@ -1,0 +1,11 @@
+node_modules/
+client/dist/
+server/.env
+server/backups/
+server/uploads/*
+!server/uploads/.gitkeep
+.vercel/
+.env
+.env.*
+!server/.env.example
+Claude outputs/

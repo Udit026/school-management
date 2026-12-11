@@ -1,0 +1,241 @@
+# School Management System (multi-school)
+
+A full web-based School Management System built from the *School Management System* specification (by Sunil Semwal).
+
+**Stack:** PostgreSQL · Express (Node.js) · React 19 + Vite
+
+---
+
+## 1. Requirements (Windows)
+
+| Software | Version | Download |
+|---|---|---|
+| Node.js | 18 or newer (LTS recommended) | https://nodejs.org |
+| PostgreSQL | 13 or newer | https://www.postgresql.org/download/windows/ |
+
+While installing PostgreSQL, remember the password you set for the `postgres` user.
+
+## 2. Configure the database connection
+
+Copy `server\.env.example` to `server\.env` (`setup.bat` does this automatically) and set your PostgreSQL password in it:
+
+```
+DB_HOST=localhost
+DB_PORT=5432
+DB_USER=postgres
+DB_PASSWORD=postgres      <-- change to your password
+DB_NAME=school_db
+JWT_SECRET=change_this_secret_in_production
+```
+
+The database `school_db` is created automatically — you don't need to create it yourself.
+
+## 3. Setup (one time)
+
+Double-click **`setup.bat`**, or run in a terminal in this folder:
+
+```bash
+npm run install-all     # installs server + client packages
+npm run db:init         # creates DB, all tables and demo data (school code: demo)
+```
+
+> ⚠ `npm run db:init` **resets the database** to fresh demo data. Run it only the first time (or when you want a reset).
+
+## 4. Run
+
+Double-click **`start.bat`** — or open two terminals:
+
+```bash
+cd server && npm run dev     # API  -> http://localhost:5000
+cd client && npm run dev     # Web  -> http://localhost:5173
+```
+
+Open **http://localhost:5173**
+
+**Production mode (single server):** `npm run build` then `npm start` → everything on http://localhost:5000
+
+## Multi-school (SaaS) mode
+
+One installation serves **many schools**. All schools share one PostgreSQL database, but every school has its own
+private set of tables (PostgreSQL schema `s_<code>`), its own admin, users, sections, branding, uploads and backups.
+Nothing is shared between schools; a login token only works inside its own school.
+
+**Super Admin panel (you, the platform owner):** `http://localhost:5173/super`  (default login `superadmin` / `super123` - change it
+from the panel). From there you can:
+
+* add a new school (name, code, admin login, plan, max students, valid-till date, own domain) - clean and empty (the school then creates its own classes and sections), or with demo data
+* open any school as its admin, reset the school admin password, edit the plan, suspend / activate, delete a school
+* see students / staff / data size / last login of every school
+
+**How a school is opened**
+
+| Way | Example |
+| --- | --- |
+| Subdomain (best for live) | `dps.yourdomain.com` - set `BASE_DOMAIN=yourdomain.com` in `server/.env` |
+| Own domain of the school | `portal.dpsschool.com` - enter it in the school's settings in the Super Admin panel |
+| School code (works everywhere) | `http://localhost:5173/login?school=dps` or type the code on the first page |
+| Local testing subdomain | `http://dps.localhost:5173` |
+
+There is no public website: a school address opens that school's login page. If only one school exists, it opens directly. With more schools the first page asks for the school code.
+You can set `DEFAULT_SCHOOL=<code>` in `server/.env` to always open one school on the plain address.
+
+**Existing data:** the first start after upgrading registers the old single-school data as school `demo` automatically.
+`npm run db:init` now deletes ALL schools; it refuses to run when real schools exist unless you add `-- --force`.
+
+**Automatic upgrades:** every time the server starts it checks every school's tables and upgrades them to the current version
+(a backup of that school is saved first in `server/backups/<code>/`, shown as *Before upgrade* in System → Backups).
+Old backups can still be restored: they are converted to the current structure while restoring.
+
+## Sections (defined by every school)
+
+Each school creates its own sections per class in **Classes & Sections → Sections** — any names (A, B, C · Rose, Lily · Science, Commerce),
+any number per class, or none at all (a class without sections works as one group).
+
+* optional **capacity** per section (admission / promotion / transfer into a full section is refused), class teacher and room
+* **rename** a section and all its students and its time table follow automatically
+* **close** a section to stop new students going into it while keeping its history; a section with active students cannot be deleted
+* "Create for many classes" adds e.g. `A, B, C` to many classes at once; adding the first section to a class puts that class's students into it
+* roll numbers are given per section automatically, duplicates are refused, and "Roll nos" renumbers a section (alphabetical / admission no)
+* time table, attendance, marks entry, result sheets, fee invoices and student lists work per section or for the whole class
+* bulk promotion can keep each student's section name (A → A, B → B) or put everyone in one section; a class / section change made
+  from the student edit form is also written to the student's history
+
+## Using Supabase (hosted PostgreSQL)
+
+Supabase is PostgreSQL, so the app works on it unchanged — only the connection changes.
+
+1. Create a project on supabase.com (choose the region nearest to you, e.g. Mumbai) and note the database password.
+2. Dashboard → **Connect** → copy the **Session pooler** string (port **5432**). Do **not** use the Transaction pooler (port 6543):
+   every school has its own schema and needs a session (the app refuses a 6543 string with a clear message).
+3. In `server/.env` add  `DATABASE_URL=postgresql://postgres.<ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres`
+   (when `DATABASE_URL` is set it is used instead of the `DB_*` lines; SSL is switched on automatically).
+4. **Brand-new start:** `npm run db:init` (creates the platform + demo school), or skip it and just `npm start` and add schools from the Super Admin panel.
+   **Moving your existing data:** first start the server once on the old database (so every school is upgraded), stop it, then keep the old
+   `DB_*` lines, add `DATABASE_URL` and run `npm run db:copy`. It copies the Super Admins and every school with all data in one transaction
+   (if anything fails nothing is left half-copied). Afterwards remove the `DB_*` lines and start the server.
+5. Keep the `server/uploads` and `server/backups` folders: photos and backup files are stored on the server's disk, not in the database
+   (unless `STORAGE_DRIVER=supabase`, see Vercel below).
+
+Notes: dates are worked out in `DB_TIMEZONE` (default `Asia/Kolkata`; Supabase itself runs in UTC). Every school lives in its own schema
+(`s_<code>`), never in `public`, so nothing is exposed through Supabase's automatic REST API. On the free plan keep `DB_POOL_MAX` around 10.
+
+## Deploying on Vercel (website + API together)
+
+The repository is ready for Vercel: `vercel.json` builds the React app (served from Vercel's CDN) and runs the Express app as one
+Vercel Function (`api/index.js` → `server/src/app.js`) for `/api/*` and `/uploads/*`.
+
+What is different from a normal server, and already handled:
+
+| On a normal server | On Vercel |
+| --- | --- |
+| photos and backups in `server/uploads`, `server/backups` | a private **Supabase Storage** bucket (`STORAGE_DRIVER=supabase`, the default on Vercel) |
+| automatic backups by a timer inside the server | a **Vercel Cron Job** calls `/api/cron/backups` every hour (protected by `CRON_SECRET`) |
+| database upgrades when the server starts | before the first request of a new deployment |
+| pool of 10 connections | 3 per server copy, idle ones closed quickly (`attachDatabasePool`) |
+| wrong-password counter in memory | in the database (`platform.login_failures`), shared by all server copies |
+| backup download through the server | a 5-minute direct link from Supabase Storage (no 4.5 MB limit) |
+
+Steps:
+
+1. Push the project to GitHub (`server/.env`, `server/uploads`, `server/backups` are ignored and must never be pushed).
+2. Supabase → Project Settings → **API Keys** → create a **Secret key** (`sb_secret_…`). Note the project URL `https://<ref>.supabase.co`.
+3. Once, from your computer, copy the existing photos and backup files into the bucket: add `SUPABASE_URL` and `SUPABASE_SECRET_KEY`
+   to `server/.env`, then `npm run storage:sync` (safe to run again; it only copies what is missing).
+4. Vercel → **Add New → Project** → import the repository. Leave the build settings as they are (they come from `vercel.json`).
+5. Environment variables (Production): `DATABASE_URL` (Session pooler, port 5432), `JWT_SECRET`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY`,
+   `CRON_SECRET`, and when you have a domain `BASE_DOMAIN`. Optional: `DB_TIMEZONE`, `STORAGE_BUCKET`, `DB_POOL_MAX`.
+6. Deploy. The function runs in Sydney (`syd1`, next to the Supabase project in ap-southeast-2). If the Supabase project is in
+   another region, change `regions` in `vercel.json` to the nearest Vercel region.
+7. Domain: Project → Settings → Domains → add `yourdomain.com` and `*.yourdomain.com` (school subdomains). A wildcard needs Vercel's
+   nameservers (or the `_acme-challenge` delegation described by Vercel). Set `BASE_DOMAIN=yourdomain.com`.
+8. Log in to `/super/login` and change the Super Admin password at once.
+
+## 5. Demo logins
+
+| Role | Username | Password |
+|---|---|---|
+| Admin | `admin` | `admin123` |
+| Teacher | `teacher` | `teacher123` |
+| Account person | `accountant` | `account123` |
+| Library admin | `librarian` | `library123` |
+| Student | `student` | `student123` |
+| Parent | `parent` | `parent123` |
+
+The login page also has one-click demo buttons.
+
+## 6. Modules
+
+| # | Module | Highlights |
+|---|---|---|
+| 1 | **Registration of Students** | 5-step admission wizard (profile, parent, address, siblings, academic), class + school-defined section, auto roll no, admission number with the school's own prefix, auto login for student + parent (a parent with the same phone gets the new child linked to the existing login), **ID card / registration summary / payment slip printing**, admission straight from an inquiry, soft delete (status only), search course-wise / section-wise / ID-wise |
+| 2 | **Courses / Sections / Syllabus / Inquiry** | Classes, school-defined sections, subjects, unit-wise syllabus, fee structure, institute profile with logo, inquiry & counseling register |
+| 3 | **Time Table** | Period-wise grid by class & section / teacher / subject, click-to-edit, **teacher and room clash detection**, print |
+| 4 | **Library** | Books, magazines, newspapers, CDs; authors, categories, publishers; issue/return, limits, due dates, **fines with discounts**, members with dues & history, purchases (auto stock), catalogue search, fine settings |
+| 5 | **Inventory** | Items by category/module, stock in/out, low-stock alerts, **integrated library stock** |
+| 6 | **Transport** | Vehicles, routes & charges, enrollment with validity, dues, fee collection, **printable bus pass** |
+| 7 | **Fees** | Invoices from fee structure, multi-invoice collection, fine/discount, 6 payment modes, receipts, refunds of security deposits; reports: total, course-wise, pending, project, refundable, fixed, security deposits, mode-wise, monthly |
+| 8 | **Student Attendance** | Daily & subject-wise marking, **SMS to parents** (logged; plug any SMS gateway), class/student/subject reports |
+| 9 | **Student Information** | Student/parent portal: profile (contact editable, class/fees/ID locked), linked fees, library, transport, dues |
+| 10 | **Transfer / Promotion** | Bulk promotion (whole class or one section, keep sections or choose one, optional new fee invoices), graduation, transfer, section change, TC (blocked while fees / library books / deposits are pending, unless forced); history visible to students |
+| 11 | **System Management** | Users & roles, **permission matrix (view/edit per module per role)**, settings (academic year, admission number prefix, backups, SMS), automated backups (hourly/daily/weekly) + manual backup, download, restore |
+| 12 | **Chat / Communication** | Q&A, **online tests** (auto-graded), **book shopping cart**, **virtual classroom** (group + private chat, video link), **discussion forum**, **parent–teacher remarks** & messages, instructor reports by course/subject/topic, notices |
+| 13 | **HR** | Faculty & guest faculty, IC no, attendance with time in/out & mobility, development records, leave tracking with approval |
+| 14 | **Payroll** | New appointments, salary calculation from leaves/absence, advance salary & auto recovery, salary transfer records, payslips |
+| 15 | **Certificates** | Certificate types per course, awarded list with dates, printable certificate |
+| 16 | **Financial Accounting** | Unified ledger from all modules + journal entries, income vs expense, by source/category/month |
+| 17 | **Assets** | Details, purchase price & **depreciated current value**, warranty/maintenance dates & costs, components, cost center & ownership, maintenance history |
+| 18 | **Canteen** | Coupon codes & values, issue to students, consumption (code + value only), non-coupon receipts, reports; students see coupons in their login |
+
+Plus: role-based dashboards with charts, notifications, dark mode, mobile-responsive design, CSV export on every list.
+
+## 7. Tests
+
+With the server running:
+
+```bash
+npm test            # 95 end-to-end API tests for every module & workflow incl. sections and data-safety rules (demo school)
+npm run test:multi  # 27 multi-school tests: isolation, tokens, plan limits, suspend, backups
+npm run db:init   # reset demo data afterwards
+```
+
+## 8. Project structure
+
+```
+server/
+  src/schema.sql        all tables
+  src/migrate.js        upgrades existing schools to the current schema (runs on every start)
+  src/seed.js           creates DB + demo data
+  src/app.js            Express app (used by src/index.js and by Vercel)
+  src/index.js          runs the app as a normal server + hourly backup timer
+  src/storage.js        where photos / backups are kept (local folders or Supabase Storage)
+  src/syncstorage.js    one-time copy of local photos / backups to Supabase Storage (npm run storage:sync)
+  src/throttle.js       wrong-password lock, kept in the database
+  src/resources.js      generic CRUD resources
+  src/routes/*.js       module APIs (students, academics, operations, finance, communication, system, me…)
+  src/backup.js         JSON backup/restore + scheduler
+  tests/e2e.test.js
+api/index.js            Vercel Function entry (hands requests to server/src/app.js)
+vercel.json             Vercel build, routes, region, hourly backup cron
+client/
+  src/pages/*.jsx       all screens
+  src/components/       layout, printables (ID card, receipts, pass, payslip, certificate)
+  src/lib/              api, auth, UI kit, forms, tables, CRUD page
+```
+
+## Notes
+
+- **SMS:** attendance SMS messages are generated and logged (Attendance → Parent SMS Log). To send real SMS, call your gateway (MSG91, Twilio…) where `sms_log` is inserted in `server/src/routes/academics.js`.
+- **Backups** are stored in `server/backups/`, or in Supabase Storage when `STORAGE_DRIVER=supabase` (always on Vercel).
+- Uploaded photos/images are stored in `server/uploads/`, or in Supabase Storage likewise.
+- Change `JWT_SECRET` and all demo passwords before going live.
+
+## Data safety rules (built in)
+
+* money records cannot be edited or deleted directly: fee payments, paid invoices, paid salaries, coupon redemptions, recovered advances,
+  transport passes with fees; stock quantities change only through stock-in / issue entries; book "available copies" is always total − issued
+* amounts, fines and discounts cannot be negative; attendance, payments, returns and other "happened" dates cannot be in the future;
+  marks must be between 0 and the maximum; leave dates cannot overlap and approved leaves cannot be edited or deleted
+* only an administrator can create / change administrator logins, change the permission matrix, or restore / delete backups;
+  the last active administrator cannot be disabled; nobody can approve their own leave
+* 10 wrong passwords for a login lock it for 15 minutes; uploads accept only JPG / PNG / WEBP / GIF images
+* a class with students, a subject with marks, a period used in the time table, staff with history or a book that is issued cannot be deleted

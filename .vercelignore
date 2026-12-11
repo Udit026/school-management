@@ -1,0 +1,6 @@
+server/.env
+server/backups
+server/uploads
+**/node_modules
+client/dist
+Claude outputs
