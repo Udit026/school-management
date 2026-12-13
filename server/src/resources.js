@@ -36,6 +36,9 @@ const resources = {
       need(d, id, 'name');
       if ('name' in d && !d.name) throw bad('Name is required');
       if (d.capacity != null && !(+d.capacity > 0)) throw bad('Capacity must be more than zero');
+      if ('name' in d) d.name = String(d.name).replace(/\s+/g, ' ').trim();
+      if (d.name && (await one('SELECT 1 FROM courses WHERE LOWER(name)=LOWER($1) AND id<>$2', [d.name, id || 0]))) throw bad(`Class "${d.name}" already exists`);
+      if (d.code && (await one('SELECT 1 FROM courses WHERE LOWER(code)=LOWER($1) AND id<>$2', [String(d.code).trim(), id || 0]))) throw bad(`Class code "${d.code}" is already used by another class`);
       return d;
     },
     beforeDelete: async (id) => {
@@ -113,6 +116,10 @@ const resources = {
       need(d, id, 'course_id', 'fee_type', 'amount');
       amt(d, 'amount', 'Amount', { allowZero: false });
       oneOf(d.frequency, ['One-time', 'Monthly', 'Quarterly', 'Yearly'], 'Frequency');
+      if ('fee_type' in d) d.fee_type = String(d.fee_type || '').replace(/\s+/g, ' ').trim();
+      const cur = id ? await one('SELECT course_id, fee_type FROM fee_structures WHERE id=$1', [id]) : {};
+      const m = { ...cur, ...d };
+      if (await one('SELECT 1 FROM fee_structures WHERE course_id=$1 AND LOWER(fee_type)=LOWER($2) AND id<>$3', [m.course_id, m.fee_type, id || 0])) throw bad(`"${m.fee_type}" is already in this class's fee structure; edit that line instead`);
       return d;
     } },
   inquiries: { table: 'inquiries', module: 'info', fields: ['name', 'email', 'phone', 'course_id', 'inquiry_type', 'message', 'status', 'response', 'counseling_date'],

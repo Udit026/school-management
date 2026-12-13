@@ -240,6 +240,7 @@ r.put('/timetable/cell', perm('timetable', true), async (req, res, next) => {
       const section = await resolveSection(c, course_id, secParam(req.body.section), { newAssignment: false });
       const per = (await c.query('SELECT is_break, label FROM periods WHERE period_no=$1', [period_no])).rows[0];
       if (!per) throw bad(`Period ${period_no} is not defined. Add it in the period settings first.`);
+      if (subject_id && (await require('../services').weeklyOff(c)).includes(+day_of_week)) throw bad(`${require('../services').DAY_NAMES[+day_of_week]} is the school's weekly off; no class can be set on it`);
       if (per.is_break && subject_id) throw bad(`Period ${period_no}${per.label ? ` (${per.label})` : ''} is a break; no subject can be set in it.`);
       const slot = [course_id, section, day_of_week, period_no];
       if (!subject_id) {
