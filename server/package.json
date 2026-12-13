@@ -10,7 +10,8 @@
     "test": "node tests/e2e.test.js",
     "test:multi": "node tests/multischool.test.js",
     "db:copy": "node src/copydb.js",
-    "storage:sync": "node src/syncstorage.js"
+    "storage:sync": "node src/syncstorage.js",
+    "test:features": "node tests/features.test.js"
   },
   "keywords": [],
   "author": "",

@@ -115,7 +115,8 @@ async function populateDemo(db, opts = {}) {
 
   // sections: every class has A and B (schools can name them anything - Rose / Lily, Science / Commerce ...)
   for (const [i, c] of courses.entries()) {
-    await ins('sections', { course_id: c.id, name: 'A', capacity: 40, class_teacher_id: staff[i % staff.length].id, room: 'R-' + (100 + c.sort_order), sort_order: 1 });
+    // the demo teacher login (staff[0]) is the class teacher of Class 10 - A, where the demo student studies
+    await ins('sections', { course_id: c.id, name: 'A', capacity: 40, class_teacher_id: c.name === 'Class 10' ? staff[0].id : staff[i % staff.length].id, room: 'R-' + (100 + c.sort_order), sort_order: 1 });
     await ins('sections', { course_id: c.id, name: 'B', capacity: 40, class_teacher_id: staff[(i + 6) % staff.length].id, room: 'R-' + (200 + c.sort_order), sort_order: 2 });
   }
 
@@ -129,7 +130,7 @@ async function populateDemo(db, opts = {}) {
     else list = [['English', 'English'], ['Physics', 'Physics'], ['Chemistry', 'Chemistry'], ['Mathematics', 'Mathematics'], ['Biology', 'Biology'], ['Computer Science', 'Computer Science']];
     subjectsByCourse[c.id] = [];
     for (const [j, s] of list.entries()) {
-      const t = c.sort_order % 2 === 0 && s[1] === 'Mathematics' ? staff[11] : deptTeacher(s[1]);
+      const t = c.name === 'Class 10' && s[1] === 'Mathematics' ? staff[0] : c.sort_order % 2 === 0 && s[1] === 'Mathematics' ? staff[11] : deptTeacher(s[1]);
       subjectsByCourse[c.id].push(await ins('subjects', { course_id: c.id, name: s[0], code: `${c.code}-${s[0].slice(0, 3).toUpperCase()}`, teacher_id: t.id }));
     }
   }
@@ -206,6 +207,7 @@ async function populateDemo(db, opts = {}) {
     for (let p = 1; p <= 7; p++) {
       const busy = new Set();
       for (const c of courses) {
+        if (c.sort_order <= 2 && p >= 6) continue; // the youngest classes go home after period 5 (so some teachers are free then)
         const subs = subjectsByCourse[c.id];
         let s = null, teacher = null;
         for (let k = 0; k < subs.length && !s; k++) {
@@ -244,8 +246,15 @@ async function populateDemo(db, opts = {}) {
 
   // exams & marks
   for (const c of courses) {
-    const ex = await ins('exams', { name: 'Half Yearly Examination', course_id: c.id, academic_year: AY, exam_date: iso(addDays(today, -40)) });
-    const ut = await ins('exams', { name: 'Unit Test 1', course_id: c.id, academic_year: AY, exam_date: iso(addDays(today, -90)) });
+    const ex = await ins('exams', { name: 'Half Yearly Examination', course_id: c.id, academic_year: AY, exam_date: iso(addDays(today, -40)), results_published: true });
+    const ut = await ins('exams', { name: 'Unit Test 1', course_id: c.id, academic_year: AY, exam_date: iso(addDays(today, -90)), results_published: true });
+    // datesheet of the half yearly exam: one paper a day (Sundays skipped)
+    let pd = addDays(today, -46);
+    for (const s of subjectsByCourse[c.id]) {
+      if (pd.getDay() === 0) pd = addDays(pd, 1);
+      await ins('exam_schedule', { exam_id: ex.id, subject_id: s.id, exam_date: iso(pd), start_time: '09:00', end_time: '12:00', room: 'Hall ' + (1 + (c.sort_order % 3)), max_marks: 100, pass_marks: 33 });
+      pd = addDays(pd, 1);
+    }
     for (const st of students.filter((x) => x.course_id === c.id)) {
       const ability = rint(45, 95);
       for (const s of subjectsByCourse[c.id]) {
@@ -491,6 +500,23 @@ async function populateDemo(db, opts = {}) {
   await ins('inquiries', { name: 'Ramesh Pundir', email: 'ramesh@example.com', phone: '9897012345', course_id: courses[5].id, inquiry_type: 'Admission', message: 'Want admission for my daughter in Class 6. What is the fee structure?', status: 'New' });
   await ins('inquiries', { name: 'Kiran Bhatt', email: 'kiran@example.com', phone: '9897054321', course_id: courses[10].id, inquiry_type: 'Counseling', message: 'Need counseling on PCM vs PCB stream choice.', status: 'In Progress', counseling_date: iso(addDays(today, 3)) });
   await ins('inquiries', { name: 'Sameer Khan', email: 'sameer@example.com', phone: '9897011111', inquiry_type: 'Inquiry', message: 'Do you provide transport from Raipur area?', status: 'Closed', response: 'Yes, Route 4 covers Raipur. Monthly fee is Rs 1600.' });
+
+  // school calendar: holidays & events around today
+  const nextMonday = (k) => { let x = addDays(today, k); while (x.getDay() !== 1) x = addDays(x, 1); return x; };
+  await ins('calendar_events', { title: 'Founders\' Day', event_type: 'Holiday', start_date: iso(nextMonday(9)), end_date: iso(nextMonday(9)), audience: 'All', description: 'School closed.', created_by: admin.id });
+  await ins('calendar_events', { title: 'Annual Sports Meet', event_type: 'Event', start_date: iso(addDays(today, 5)), end_date: iso(addDays(today, 6)), audience: 'All', description: 'Track & field events on the main ground.', created_by: admin.id });
+  await ins('calendar_events', { title: 'Parent Teacher Meeting', event_type: 'Meeting', start_date: iso(addDays(today, 12)), end_date: iso(addDays(today, 12)), audience: 'All', description: '10 AM - 1 PM, classrooms.', created_by: admin.id });
+  await ins('calendar_events', { title: 'Staff Training Workshop', event_type: 'Event', start_date: iso(addDays(today, 3)), end_date: iso(addDays(today, 3)), audience: 'Staff', created_by: admin.id });
+  // homework for class 10
+  for (const [i, s] of subjectsByCourse[c10.id].slice(0, 3).entries()) {
+    const hw = await ins('homework', { course_id: c10.id, section: 'A', subject_id: s.id, title: ['Exercise 4.2 - all questions', 'Write a 200-word essay on "My Role Model"', 'Draw and label the human heart'][i], description: 'Submit in your notebook.',
+      assigned_date: iso(addDays(today, -i)), due_date: iso(addDays(today, 2 - i)), staff_id: s.teacher_id, created_by: staff.find((x) => x.id === s.teacher_id)?.user_id || admin.id });
+    if (i === 2) for (const [k, st] of c10Students.filter((x) => x.section === 'A').slice(0, 3).entries()) await ins('homework_status', { homework_id: hw.id, student_id: st.id, status: k === 1 ? 'Not Done' : 'Done' });
+  }
+  // a sibling concession for the demo student
+  await ins('fee_concessions', { student_id: c10Students[0].id, category: 'Sibling', kind: 'Percent', value: 10, fee_type: 'Tuition Fee', reason: 'Younger sibling studies here', created_by: admin.id });
+  await q(`UPDATE fee_invoices SET gross_amount=amount, concession=ROUND(amount*0.10, 2), amount=amount-ROUND(amount*0.10, 2) WHERE student_id=$1 AND fee_type='Tuition Fee' AND status='Unpaid' AND paid_amount=0`, [c10Students[0].id]);
+  await ins('settings', { key: 'weekly_off', value: '7' });
 
   await ins('notifications', { user_id: tUser, title: 'New message', message: 'You have a new message from a parent.', link: '/messages' });
   await ins('notifications', { user_id: stUser, title: 'Book overdue', message: 'Your library book is overdue. Please return it.', link: '/my/library' });

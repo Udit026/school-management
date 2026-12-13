@@ -188,6 +188,23 @@ The login page also has one-click demo buttons.
 
 Plus: role-based dashboards with charts, notifications, dark mode, mobile-responsive design, CSV export on every list.
 
+## Newer features (version 3)
+
+| Feature | Where | What it does |
+|---|---|---|
+| School Calendar | School Calendar | Holidays, events, exams, meetings. A holiday (and the weekly off in Settings) closes attendance; leave and salary days skip them. |
+| Homework / Daily Diary | Homework (staff), Homework (student / parent) | Teacher gives homework to a class or section, ticks who did not do it; students & parents are notified. |
+| Substitute teachers | Time Table → Substitute Teachers | For an absent / on-leave teacher, each period goes to a teacher who is free then. Shows on the substitute's dashboard and the class's today schedule. |
+| Datesheet & admit cards | Exams & Datesheet | Paper date, time, room, maximum and pass marks per subject (clashes and holidays refused). Printable admit cards (one per page). |
+| Result publishing | Exams & Datesheet → Publish | Students / parents see marks and the report card only after the result is published. Marks entry has "Absent". |
+| Report cards & grading | Exams → Report Cards, Grading | Printable report card per student (grade, pass / fail, rank, attendance); the school sets its own grade table and pass %. |
+| Fee concessions | Fees → Concessions | % or fixed concession per student (sibling, staff ward, scholarship …), applied to open and future invoices. |
+| Late fee | Fees → Late Fee Rule | Fixed / per day / per month after a grace period, with a maximum; filled in automatically at Collect Fees and charged once. |
+| Student import | Students → Import from Excel | .xlsx / .csv with a template; every row is checked first, nothing is saved unless all rows are correct; logins for students and parents (siblings share one parent login). |
+| Teachers limited to their classes | Settings | A teacher marks attendance, enters marks and gives homework only for their own classes / subjects (on for new schools; schools upgraded from version 2 switch it on themselves). |
+
+Monthly / quarterly fee invoices now carry the month in their name, so "Generate invoices" works every month.
+
 ## 7. Tests
 
 With the server running:
@@ -195,7 +212,8 @@ With the server running:
 ```bash
 npm test            # 95 end-to-end API tests for every module & workflow incl. sections and data-safety rules (demo school)
 npm run test:multi  # 27 multi-school tests: isolation, tokens, plan limits, suspend, backups
-npm run db:init   # reset demo data afterwards
+npm run test:features # 39 tests: calendar, homework, substitutes, datesheet / admit card / report card, grading, concessions, late fee, import
+npm run db:init   # reset demo data afterwards (run it before each suite)
 ```
 
 ## 8. Project structure
@@ -210,10 +228,12 @@ server/
   src/storage.js        where photos / backups are kept (local folders or Supabase Storage)
   src/syncstorage.js    one-time copy of local photos / backups to Supabase Storage (npm run storage:sync)
   src/throttle.js       wrong-password lock, kept in the database
+  src/routes/planner.js calendar, homework checking, substitute teachers, datesheet, admit cards, report cards
   src/resources.js      generic CRUD resources
   src/routes/*.js       module APIs (students, academics, operations, finance, communication, system, me…)
   src/backup.js         JSON backup/restore + scheduler
   tests/e2e.test.js
+  tests/features.test.js
 api/index.js            Vercel Function entry (hands requests to server/src/app.js)
 vercel.json             Vercel build, routes, region, hourly backup cron
 client/

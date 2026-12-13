@@ -3,7 +3,9 @@ const MODULES = [
   { key: 'dashboard', label: 'Dashboard' },
   { key: 'students', label: 'Student Registration & Management' },
   { key: 'info', label: 'Courses / Sections / Syllabus / Inquiries / Institute profile' },
-  { key: 'timetable', label: 'Time Table' },
+  { key: 'timetable', label: 'Time Table & Substitutions' },
+  { key: 'calendar', label: 'School Calendar (holidays & events)' },
+  { key: 'homework', label: 'Homework / Daily Diary' },
   { key: 'library', label: 'Library Management' },
   { key: 'inventory', label: 'Inventory' },
   { key: 'transport', label: 'Transport' },
@@ -26,11 +28,11 @@ const ROLES = ['admin', 'teacher', 'accountant', 'librarian', 'student', 'parent
 const V = [true, false];
 const E = [true, true];
 const DEFAULTS = {
-  teacher: { dashboard: V, students: V, info: V, timetable: V, library: V, attendance: E, promotion: V, communication: E, exams: E, certificates: V },
-  accountant: { dashboard: V, students: V, info: V, fees: E, finance: E, transport: E, canteen: E, hr: E, assets: E, inventory: E, communication: V },
-  librarian: { dashboard: V, students: V, library: E, inventory: E, communication: V, info: V },
-  student: { dashboard: V, communication: V, timetable: V, info: V },
-  parent: { dashboard: V, communication: V, timetable: V, info: V },
+  teacher: { dashboard: V, students: V, info: V, timetable: V, calendar: V, homework: E, library: V, attendance: E, promotion: V, communication: E, exams: E, certificates: V },
+  accountant: { dashboard: V, students: V, info: V, calendar: V, fees: E, finance: E, transport: E, canteen: E, hr: E, assets: E, inventory: E, communication: V },
+  librarian: { dashboard: V, students: V, calendar: V, library: E, inventory: E, communication: V, info: V },
+  student: { dashboard: V, communication: V, timetable: V, calendar: V, homework: V, info: V },
+  parent: { dashboard: V, communication: V, timetable: V, calendar: V, homework: V, info: V },
 };
 
 function defaultPermissionRows() {

@@ -215,7 +215,7 @@ table.table { width: 100%; border-collapse: separate; border-spacing: 0; font-si
 .table-tools { display: flex; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--border); flex-wrap: wrap; align-items: center; }
 .table-tools .search-box { position: relative; flex: 1; min-width: 200px; max-width: 340px; }
 .table-tools .search-box svg { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--text-3); }
-.table-tools .search-box input { padding-left: 34px; height: 36px; }
+.table-tools .search-box input { padding-left: 34px; height: 36px; width: 100%; }
 .table-tools .input { height: 36px; width: auto; }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 
@@ -383,3 +383,25 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 /* Book card */
 .book { padding: 16px; display: flex; flex-direction: column; gap: 8px; }
 .book-cover { height: 120px; border-radius: 10px; display: grid; place-items: center; color: #fff; font-family: var(--font-display); font-weight: 800; padding: 12px; text-align: center; font-size: 14px; line-height: 1.2; }
+
+/* multi-page printouts (admit cards, report cards): one document per page */
+.doc.page-break + .doc.page-break { margin-top: 18px; }
+@media print { .doc.page-break { break-after: page; } .doc.page-break:last-child { break-after: auto; } .doc.page-break + .doc.page-break { margin-top: 0; } }
+
+/* school calendar month grid */
+.cal { display: grid; grid-template-columns: repeat(7, 1fr); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+.cal .dow { padding: 8px; font-size: 12px; font-weight: 700; color: var(--text-3); text-transform: uppercase; background: var(--surface-2); border-bottom: 1px solid var(--border); }
+.cal .day { min-height: 96px; padding: 6px; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); font-size: 12px; display: flex; flex-direction: column; gap: 3px; }
+.cal .day:nth-child(7n) { border-right: 0; }
+.cal .day.other { opacity: .45; }
+.cal .day.off { background: var(--surface-2); }
+.cal .day.today .num { background: var(--primary); color: #fff; border-radius: 999px; padding: 0 7px; }
+.cal .num { font-weight: 700; align-self: flex-start; }
+.cal .ev { border-radius: 6px; padding: 2px 6px; font-size: 11.5px; line-height: 1.35; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ev-Holiday { background: #fee2e2; color: #991b1b; } .ev-Event { background: #e0e7ff; color: #3730a3; } .ev-Exam { background: #fef3c7; color: #92400e; }
+.ev-Meeting { background: #dcfce7; color: #166534; } .ev-Other { background: #f1f5f9; color: #334155; }
+[data-theme='dark'] .ev-Holiday { background: #7f1d1d55; color: #fecaca; } [data-theme='dark'] .ev-Event { background: #3730a355; color: #c7d2fe; }
+[data-theme='dark'] .ev-Exam { background: #92400e55; color: #fde68a; } [data-theme='dark'] .ev-Meeting { background: #16653455; color: #bbf7d0; } [data-theme='dark'] .ev-Other { background: #33415555; color: #e2e8f0; }
+@media (max-width: 720px) { .cal .day { min-height: 64px; padding: 4px; } .cal .ev { font-size: 10px; padding: 1px 4px; } }
+.tt td.break { background: var(--surface-2); color: var(--text-3); font-size: 11.5px; text-align: center; cursor: default; }
+.notice.danger { background: var(--danger-50, #fdecec); }

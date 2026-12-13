@@ -1,7 +1,7 @@
 // Upgrades the tables of an existing school to the current version of schema.sql.
 // Runs automatically on every server start for every school (each step is safe to run again).
 // The version a school is on is kept in its settings table (key "schema_version").
-const LATEST = 2;
+const LATEST = 3;
 const ROLES_SQL = "'admin','teacher','accountant','librarian','student','parent'";
 
 const getVersion = async (c) => {
@@ -86,6 +86,136 @@ async function toV2(c, school) {
   await ensureAdmissionPrefix(c, school);
 }
 
+
+// v3: school calendar, homework, substitute teachers, exam datesheet & grading, fee concessions & late fee,
+// result publishing and "absent" in marks, break periods
+async function toV3(c) {
+  await c.query(`
+    ALTER TABLE periods ADD COLUMN IF NOT EXISTS is_break BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE exams ADD COLUMN IF NOT EXISTS instructions TEXT;
+    ALTER TABLE marks ADD COLUMN IF NOT EXISTS is_absent BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE fee_invoices ADD COLUMN IF NOT EXISTS gross_amount NUMERIC(12,2);
+    ALTER TABLE fee_invoices ADD COLUMN IF NOT EXISTS concession NUMERIC(12,2) NOT NULL DEFAULT 0;
+    ALTER TABLE fee_invoices ADD COLUMN IF NOT EXISTS late_fee_paid NUMERIC(12,2) NOT NULL DEFAULT 0;
+    UPDATE fee_invoices SET gross_amount = amount WHERE gross_amount IS NULL;
+  `);
+  // exams that already exist keep showing their marks to students and parents
+  if (!(await c.query(`SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name='exams' AND column_name='results_published'`)).rowCount) {
+    await c.query(`ALTER TABLE exams ADD COLUMN results_published BOOLEAN NOT NULL DEFAULT FALSE; UPDATE exams SET results_published = TRUE;`);
+  }
+  await c.query(`
+    CREATE TABLE IF NOT EXISTS calendar_events (
+      id SERIAL PRIMARY KEY,
+      title VARCHAR(150) NOT NULL,
+      event_type VARCHAR(20) NOT NULL DEFAULT 'Event' CHECK (event_type IN ('Holiday','Event','Exam','Meeting','Other')),
+      start_date DATE NOT NULL,
+      end_date DATE NOT NULL,
+      audience VARCHAR(20) NOT NULL DEFAULT 'All' CHECK (audience IN ('All','Students','Staff')),
+      description TEXT,
+      created_by INT REFERENCES users(id) ON DELETE SET NULL,
+      created_at TIMESTAMP DEFAULT NOW(),
+      CHECK (end_date >= start_date)
+    );
+    CREATE TABLE IF NOT EXISTS homework (
+      id SERIAL PRIMARY KEY,
+      course_id INT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+      section VARCHAR(30),
+      subject_id INT REFERENCES subjects(id) ON DELETE SET NULL,
+      title VARCHAR(200) NOT NULL,
+      description TEXT,
+      attachment_url TEXT,
+      assigned_date DATE NOT NULL DEFAULT CURRENT_DATE,
+      due_date DATE NOT NULL,
+      staff_id INT REFERENCES staff(id) ON DELETE SET NULL,
+      created_by INT REFERENCES users(id) ON DELETE SET NULL,
+      created_at TIMESTAMP DEFAULT NOW(),
+      CHECK (due_date >= assigned_date),
+      CONSTRAINT homework_section_fk FOREIGN KEY (course_id, section) REFERENCES sections (course_id, name) ON UPDATE CASCADE ON DELETE CASCADE
+    );
+    CREATE TABLE IF NOT EXISTS homework_status (
+      homework_id INT NOT NULL REFERENCES homework(id) ON DELETE CASCADE,
+      student_id INT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+      status VARCHAR(12) NOT NULL CHECK (status IN ('Done','Not Done','Late','Excused')),
+      remarks VARCHAR(200),
+      checked_by INT REFERENCES users(id) ON DELETE SET NULL,
+      checked_at TIMESTAMP DEFAULT NOW(),
+      PRIMARY KEY (homework_id, student_id)
+    );
+    CREATE TABLE IF NOT EXISTS substitutions (
+      id SERIAL PRIMARY KEY,
+      sub_date DATE NOT NULL,
+      course_id INT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+      section VARCHAR(30),
+      period_no INT NOT NULL,
+      subject_id INT REFERENCES subjects(id) ON DELETE SET NULL,
+      original_staff_id INT REFERENCES staff(id) ON DELETE SET NULL,
+      substitute_staff_id INT NOT NULL REFERENCES staff(id) ON DELETE CASCADE,
+      reason VARCHAR(200),
+      created_by INT REFERENCES users(id) ON DELETE SET NULL,
+      created_at TIMESTAMP DEFAULT NOW(),
+      CONSTRAINT substitutions_section_fk FOREIGN KEY (course_id, section) REFERENCES sections (course_id, name) ON UPDATE CASCADE ON DELETE CASCADE
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS substitutions_slot_uniq ON substitutions (sub_date, course_id, COALESCE(section, ''), period_no);
+    CREATE UNIQUE INDEX IF NOT EXISTS substitutions_teacher_uniq ON substitutions (sub_date, substitute_staff_id, period_no);
+    CREATE TABLE IF NOT EXISTS exam_schedule (
+      id SERIAL PRIMARY KEY,
+      exam_id INT NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
+      subject_id INT NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+      exam_date DATE NOT NULL,
+      start_time TIME,
+      end_time TIME,
+      room VARCHAR(40),
+      max_marks NUMERIC(6,2) NOT NULL DEFAULT 100 CHECK (max_marks > 0),
+      pass_marks NUMERIC(6,2) CHECK (pass_marks IS NULL OR pass_marks >= 0),
+      UNIQUE (exam_id, subject_id),
+      CHECK (end_time IS NULL OR start_time IS NULL OR end_time > start_time),
+      CHECK (pass_marks IS NULL OR pass_marks <= max_marks)
+    );
+    CREATE TABLE IF NOT EXISTS grading_scale (
+      id SERIAL PRIMARY KEY,
+      min_percent NUMERIC(5,2) NOT NULL UNIQUE CHECK (min_percent >= 0 AND min_percent <= 100),
+      grade VARCHAR(10) NOT NULL,
+      grade_point NUMERIC(4,2),
+      remark VARCHAR(60)
+    );
+    CREATE TABLE IF NOT EXISTS fee_concessions (
+      id SERIAL PRIMARY KEY,
+      student_id INT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+      fee_type VARCHAR(60),
+      category VARCHAR(30) NOT NULL DEFAULT 'Other' CHECK (category IN ('Sibling','Staff Ward','Scholarship','Merit','Financial Aid','Other')),
+      kind VARCHAR(10) NOT NULL CHECK (kind IN ('Percent','Fixed')),
+      value NUMERIC(10,2) NOT NULL CHECK (value > 0),
+      academic_year VARCHAR(12),
+      reason TEXT,
+      is_active BOOLEAN NOT NULL DEFAULT TRUE,
+      created_by INT REFERENCES users(id) ON DELETE SET NULL,
+      created_at TIMESTAMP DEFAULT NOW(),
+      CHECK (kind <> 'Percent' OR value <= 100)
+    );
+    CREATE INDEX IF NOT EXISTS idx_cal_dates ON calendar_events(start_date, end_date);
+    CREATE INDEX IF NOT EXISTS idx_homework_class ON homework(course_id, due_date);
+    CREATE INDEX IF NOT EXISTS idx_subs_date ON substitutions(sub_date);
+    CREATE INDEX IF NOT EXISTS idx_concession_student ON fee_concessions(student_id);
+  `);
+  if (!(await c.query('SELECT 1 FROM grading_scale LIMIT 1')).rowCount) {
+    await c.query(`INSERT INTO grading_scale (min_percent, grade, grade_point, remark) VALUES
+      (91, 'A1', 10, 'Outstanding'), (81, 'A2', 9, 'Excellent'), (71, 'B1', 8, 'Very Good'), (61, 'B2', 7, 'Good'),
+      (51, 'C1', 6, 'Above Average'), (41, 'C2', 5, 'Average'), (33, 'D', 4, 'Pass'), (0, 'E', 0, 'Needs Improvement')`);
+  }
+  // schools that are already running keep working as before: teachers are limited to their own classes only after
+  // the administrator switches it on (Settings), once class teachers and subject teachers are filled in
+  await c.query(`INSERT INTO settings (key, value) VALUES ('restrict_teachers', 'false') ON CONFLICT (key) DO NOTHING`);
+  await addMissingPermissions(c);
+}
+
+// new modules get their default permissions (rows a school already changed are left alone)
+async function addMissingPermissions(c) {
+  const { defaultPermissionRows } = require('./permissions');
+  for (const p of defaultPermissionRows()) {
+    await c.query('INSERT INTO role_permissions (role, module, can_view, can_edit) VALUES ($1,$2,$3,$4) ON CONFLICT (role, module) DO NOTHING', [p.role, p.module, p.can_view, p.can_edit]);
+  }
+}
+
 // admission numbers: keep the prefix the school already uses so numbering continues
 async function ensureAdmissionPrefix(c, school) {
   const used = await c.query(`SELECT SUBSTRING(admission_no FROM '^([A-Za-z]+)[0-9]{4}[0-9]+$') AS p, COUNT(*) AS n FROM students
@@ -102,6 +232,7 @@ async function migrateSchool(c, school) {
   await c.query('BEGIN');
   try {
     if (from < 2) await toV2(c, school);
+    if (from < 3) await toV3(c);
     await setVersion(c);
     await c.query('COMMIT');
   } catch (e) {
@@ -111,4 +242,4 @@ async function migrateSchool(c, school) {
   return from;
 }
 
-module.exports = { LATEST, ROLES_SQL, migrateSchool, setVersion, getVersion, prefixFromCode, ensureAdmissionPrefix };
+module.exports = { LATEST, ROLES_SQL, migrateSchool, setVersion, getVersion, prefixFromCode, ensureAdmissionPrefix, addMissingPermissions };

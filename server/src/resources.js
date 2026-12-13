@@ -1,6 +1,9 @@
 // Declarative resource definitions used by the generic CRUD router
 const { one, many, query } = require('./db');
-const { bad, money, isISODate, assertNotFuture, assertAcademicYear, TRANSPORT_DUES_SQL } = require('./services');
+const { bad, money, isISODate, assertNotFuture, assertAcademicYear, TRANSPORT_DUES_SQL, workingDays, concessionFor, reapplyConcessions, teacherHasClass, teacherHasSubject, teacherScopeOn, resolveStudentId, notify } = require('./services');
+const STAFF_ROLES = ['admin', 'teacher', 'accountant', 'librarian'];
+// which notice / calendar audiences a person belongs to
+const audiencesOf = (role) => (role === 'student' ? ['All', 'Students'] : role === 'parent' ? ['All', 'Parents'] : ['All', 'Staff']);
 
 // Next sequential code like INV000123. Pass the transaction client when called inside a transaction.
 const nextCode = async (table, col, prefix, width = 5, client) => {
@@ -125,20 +128,36 @@ const resources = {
     } },
   notices: { table: 'notices', module: 'communication', fields: ['title', 'body', 'audience'],
     list: `SELECT n.*, u.name AS author FROM notices n LEFT JOIN users u ON u.id=n.created_by`, search: ['t.title'], filters: { audience: 't.audience' },
+    // students / parents / staff see only the notices meant for them (the administrator sees all)
+    scope: (req) => (req.user.role === 'admin' ? null : [`t.audience = ANY(?::text[])`, audiencesOf(req.user.role)]),
     beforeSave: async (d, req, id) => {
       need(d, id, 'title');
       oneOf(d.audience, ['All', 'Students', 'Parents', 'Staff'], 'Audience');
+      if (!STAFF_ROLES.includes(req.user.role)) throw bad('Only staff can publish notices', 403);
       return id ? d : { ...d, created_by: req.user.id };
+    },
+    // everybody the notice is meant for gets a notification
+    afterSave: async (row, req, mode) => {
+      if (mode !== 'create') return;
+      const roles = { All: null, Students: ['student', 'parent'], Parents: ['parent'], Staff: ['admin', 'teacher', 'accountant', 'librarian'] }[row.audience];
+      await query(`INSERT INTO notifications (user_id, title, message, link) SELECT id, $1, $2, '/notices' FROM users WHERE is_active AND id <> $3 AND ($4::text[] IS NULL OR role = ANY($4::text[]))`,
+        ['New notice: ' + String(row.title).slice(0, 150), String(row.body || '').slice(0, 300), req.user.id, roles]);
     } },
 
   // ---------- Timetable ----------
-  periods: { table: 'periods', module: 'timetable', fields: ['period_no', 'start_time', 'end_time', 'label'], list: 'SELECT * FROM periods', order: 't.period_no',
+  periods: { table: 'periods', module: 'timetable', fields: ['period_no', 'start_time', 'end_time', 'label', 'is_break'], list: 'SELECT * FROM periods', order: 't.period_no',
     beforeSave: async (d, req, id) => {
       need(d, id, 'period_no', 'start_time', 'end_time');
       const cur = id ? await one('SELECT * FROM periods WHERE id=$1', [id]) : {};
       const m = { ...cur, ...d };
       if (!(+m.period_no > 0)) throw bad('Period number must be more than zero');
-      if (String(m.end_time) <= String(m.start_time)) throw bad('End time must be after start time');
+      if (String(m.end_time).slice(0, 5) <= String(m.start_time).slice(0, 5)) throw bad('End time must be after start time');
+      const dupNo = await one('SELECT 1 FROM periods WHERE period_no=$1 AND id<>$2', [m.period_no, id || 0]);
+      if (dupNo) throw bad(`Period ${m.period_no} already exists`);
+      // two periods cannot run at the same time
+      const overlap = await one(`SELECT period_no FROM periods WHERE id<>$3 AND start_time < $2::time AND end_time > $1::time ORDER BY period_no LIMIT 1`, [m.start_time, m.end_time, id || 0]);
+      if (overlap) throw bad(`These timings overlap period ${overlap.period_no}`);
+      if (id && d.is_break && !cur.is_break && (await count('SELECT COUNT(*)::int AS n FROM timetable WHERE period_no=$1', [cur.period_no]))) throw bad('Subjects are already set in this period. Clear them before making it a break.');
       if (id && 'period_no' in d && +d.period_no !== +cur.period_no && (await count('SELECT COUNT(*)::int AS n FROM timetable WHERE period_no=$1', [cur.period_no]))) throw bad('This period is used in the time table; its number cannot be changed');
       return d;
     },
@@ -148,8 +167,15 @@ const resources = {
     } },
 
   // ---------- Exams ----------
-  exams: { table: 'exams', module: 'exams', fields: ['name', 'course_id', 'academic_year', 'exam_date'],
-    list: `SELECT e.*, c.name AS course_name FROM exams e LEFT JOIN courses c ON c.id=e.course_id`, search: ['t.name', 't.course_name'], filters: { course_id: 't.course_id', academic_year: 't.academic_year' },
+  exams: { table: 'exams', module: 'exams', fields: ['name', 'course_id', 'academic_year', 'exam_date', 'instructions'],
+    list: `SELECT e.*, c.name AS course_name, (SELECT COUNT(*) FROM exam_schedule x WHERE x.exam_id=e.id)::int AS papers,
+           (SELECT MIN(x.exam_date) FROM exam_schedule x WHERE x.exam_id=e.id) AS first_paper, (SELECT MAX(x.exam_date) FROM exam_schedule x WHERE x.exam_id=e.id) AS last_paper,
+           (SELECT COUNT(*) FROM marks m WHERE m.exam_id=e.id)::int AS marks_count
+           FROM exams e LEFT JOIN courses c ON c.id=e.course_id`, search: ['t.name', 't.course_name'], filters: { course_id: 't.course_id', academic_year: 't.academic_year', results_published: 't.results_published' },
+    beforeDelete: async (id) => {
+      const n = await count('SELECT COUNT(*)::int AS n FROM marks WHERE exam_id=$1', [id]);
+      if (n) throw bad(`Marks are already entered for this exam (${n} entries), so it cannot be deleted.`);
+    },
     beforeSave: async (d, req, id) => {
       need(d, id, 'name', 'course_id');
       assertAcademicYear(d.academic_year);
@@ -271,10 +297,22 @@ const resources = {
       if (id) {
         const cur = await one('SELECT status, paid_amount FROM fee_invoices WHERE id=$1', [id]);
         if (cur.status !== 'Unpaid' || +cur.paid_amount > 0) throw bad('A payment is already recorded on this invoice; it cannot be edited');
+        if ('amount' in d) {
+          const inv = await one('SELECT * FROM fee_invoices WHERE id=$1', [id]);
+          const m = { ...inv, ...d };
+          d.gross_amount = d.amount;
+          d.concession = await concessionFor(null, inv.student_id, m.fee_type, m.academic_year, d.amount);
+          d.amount = Math.round((d.gross_amount - d.concession) * 100) / 100;
+        }
       } else {
         if (!(await one('SELECT 1 FROM students WHERE id=$1', [d.student_id]))) throw bad('Student not found');
         d.invoice_no = await nextCode('fee_invoices', 'invoice_no', 'INV', 6);
         if (!d.description) d.description = d.fee_type;
+        // the student's concessions are taken off automatically
+        d.gross_amount = d.amount;
+        d.concession = await concessionFor(null, d.student_id, d.fee_type, d.academic_year, d.amount);
+        d.amount = Math.round((d.gross_amount - d.concession) * 100) / 100;
+        if (d.amount === 0) { d.status = 'Paid'; }
       }
       return d;
     },
@@ -338,7 +376,8 @@ const resources = {
       if (cur && cur.status !== 'Pending') throw bad(`This leave is already ${cur.status}; it cannot be edited`);
       const m = { ...(cur || {}), ...d };
       await assertLeaveOk(m.staff_id, m.start_date, m.end_date, id);
-      d.days = leaveDays(m.start_date, m.end_date);
+      d.days = await workingDays(m.start_date, m.end_date);
+      if (!d.days) throw bad('All the days of this leave are holidays / weekly off');
       oneOf(d.leave_type, LEAVE_TYPES, 'Leave type');
       return d;
     },
@@ -461,6 +500,115 @@ const resources = {
       const cur = await one('SELECT status FROM canteen_coupons WHERE id=$1', [id]);
       if (cur.status !== 'Available') throw bad(`Only unused, not-issued coupons can be deleted (this one is ${cur.status})`);
     } },
+  // ---------- School calendar ----------
+  calendar_events: { table: 'calendar_events', module: 'calendar', fields: ['title', 'event_type', 'start_date', 'end_date', 'audience', 'description'],
+    list: `SELECT e.*, u.name AS created_by_name, (e.end_date - e.start_date + 1) AS days FROM calendar_events e LEFT JOIN users u ON u.id=e.created_by`,
+    search: ['t.title', 't.description'], filters: { event_type: 't.event_type', audience: 't.audience' }, dateCol: 't.start_date', order: 't.start_date, t.id',
+    scope: (req) => (STAFF_ROLES.includes(req.user.role) ? null : [`t.audience IN ('All','Students')`]),
+    beforeSave: async (d, req, id) => {
+      need(d, id, 'title', 'start_date');
+      oneOf(d.event_type, ['Holiday', 'Event', 'Exam', 'Meeting', 'Other'], 'Type');
+      oneOf(d.audience, ['All', 'Students', 'Staff'], 'For');
+      date(d, 'start_date', 'Start date'); date(d, 'end_date', 'End date');
+      const cur = id ? await one('SELECT * FROM calendar_events WHERE id=$1', [id]) : {};
+      const m = { ...cur, ...d };
+      if (!m.end_date) d.end_date = m.end_date = m.start_date;
+      if (String(m.end_date) < String(m.start_date)) throw bad('End date cannot be before the start date');
+      if ((new Date(m.end_date) - new Date(m.start_date)) / 86400000 > 120) throw bad('An event can be at most 120 days long');
+      return id ? d : { ...d, created_by: req.user.id };
+    } },
+
+  // ---------- Homework / daily diary ----------
+  homework: { table: 'homework', module: 'homework', fields: ['course_id', 'section', 'subject_id', 'title', 'description', 'attachment_url', 'assigned_date', 'due_date'],
+    list: `SELECT h.*, c.name AS course_name, c.sort_order AS course_order, x.name AS subject_name, ${STAFF_NAME} AS teacher_name,
+           (SELECT COUNT(*) FROM homework_status hs WHERE hs.homework_id=h.id AND hs.status='Not Done')::int AS not_done,
+           (SELECT COUNT(*) FROM homework_status hs WHERE hs.homework_id=h.id)::int AS checked,
+           (SELECT COUNT(*) FROM students s WHERE s.course_id=h.course_id AND (h.section IS NULL OR s.section=h.section) AND s.status='Active')::int AS students
+           FROM homework h JOIN courses c ON c.id=h.course_id LEFT JOIN subjects x ON x.id=h.subject_id LEFT JOIN staff st ON st.id=h.staff_id`,
+    search: ['t.title', 't.description', 't.subject_name', 't.teacher_name'], filters: { course_id: 't.course_id', section: 't.section', subject_id: 't.subject_id', staff_id: 't.staff_id' },
+    dateCol: 't.due_date', order: 't.assigned_date DESC, t.id DESC',
+    // students and parents see only the homework of their own class & section
+    scope: async (req) => {
+      if (STAFF_ROLES.includes(req.user.role)) return null;
+      const sid = await resolveStudentId(req);
+      const st = sid ? await one('SELECT course_id, section FROM students WHERE id=$1', [sid]) : null;
+      return st ? ['t.course_id = ? AND (t.section IS NULL OR t.section IS NOT DISTINCT FROM ?)', st.course_id, st.section] : ['FALSE'];
+    },
+    beforeSave: async (d, req, id) => {
+      need(d, id, 'course_id', 'title', 'due_date');
+      const cur = id ? await one('SELECT * FROM homework WHERE id=$1', [id]) : null;
+      const me = await one('SELECT id FROM staff WHERE user_id=$1', [req.user.id]);
+      // a teacher changes only the homework they gave
+      if (cur && req.user.role === 'teacher' && (!me || cur.staff_id !== me.id)) throw bad('You can change only the homework you gave', 403);
+      const m = { ...(cur || {}), ...d };
+      if ('section' in d) d.section = m.section = d.section ? String(d.section).trim() : null;
+      if (m.section && !(await one('SELECT 1 FROM sections WHERE course_id=$1 AND name=$2', [m.course_id, m.section]))) throw bad('This section does not exist in the class');
+      if (m.subject_id) {
+        const sub = await one('SELECT course_id FROM subjects WHERE id=$1', [m.subject_id]);
+        if (!sub || +sub.course_id !== +m.course_id) throw bad('The subject is not taught in this class');
+      }
+      if (!(await teacherHasClass(req.user, m.course_id, m.section))) throw bad('You can give homework only to your own classes', 403);
+      if (m.subject_id && (await teacherScopeOn(req.user)) && !(await teacherHasSubject(req.user, m.subject_id, m.section))) throw bad('You can give homework only in the subjects you teach', 403);
+      date(d, 'assigned_date', 'Given on'); date(d, 'due_date', 'Due date');
+      if (!m.assigned_date) d.assigned_date = m.assigned_date = require('./services').todayISO();
+      if (String(m.due_date) < String(m.assigned_date)) throw bad('Due date cannot be before the date it is given');
+      if (d.attachment_url && !/^(\/uploads\/|https?:\/\/)/.test(d.attachment_url)) throw bad('Attachment must be an uploaded image or an http(s) link');
+      if (!id) { d.staff_id = me ? me.id : null; d.created_by = req.user.id; }
+      return d;
+    },
+    afterSave: async (row, req, mode) => {
+      if (mode !== 'create') return;
+      // students of the class and their parents get a notification
+      await query(`INSERT INTO notifications (user_id, title, message, link)
+        SELECT DISTINCT u, $1, $2, '/my/homework' FROM (
+          SELECT s.user_id AS u FROM students s WHERE s.course_id=$3 AND ($4::text IS NULL OR s.section=$4) AND s.status='Active' AND s.user_id IS NOT NULL
+          UNION SELECT p.parent_user_id FROM parent_students p JOIN students s ON s.id=p.student_id WHERE s.course_id=$3 AND ($4::text IS NULL OR s.section=$4) AND s.status='Active') x`,
+        ['Homework: ' + String(row.title).slice(0, 150), `Due on ${row.due_date}`, row.course_id, row.section]);
+    },
+    beforeDelete: async (id, req) => {
+      const h = await one('SELECT staff_id FROM homework WHERE id=$1', [id]);
+      const me = await one('SELECT id FROM staff WHERE user_id=$1', [req.user.id]);
+      if (req.user.role === 'teacher' && (!me || h.staff_id !== me.id)) throw bad('You can delete only the homework you gave', 403);
+    } },
+
+  // ---------- Fee concessions ----------
+  fee_concessions: { table: 'fee_concessions', module: 'fees', fields: ['student_id', 'fee_type', 'category', 'kind', 'value', 'academic_year', 'reason', 'is_active'], createOnly: ['student_id'],
+    list: `SELECT f.*, ${STUDENT_NAME} AS student_name, s.admission_no, s.course_id, c.name AS course_name, s.section, u.name AS created_by_name FROM fee_concessions f JOIN students s ON s.id=f.student_id LEFT JOIN courses c ON c.id=s.course_id LEFT JOIN users u ON u.id=f.created_by`,
+    search: ['t.student_name', 't.admission_no', 't.reason'], filters: { student_id: 't.student_id', category: 't.category', is_active: 't.is_active', course_id: 't.course_id' }, order: 't.id DESC',
+    beforeSave: async (d, req, id) => {
+      need(d, id, 'student_id', 'kind', 'value');
+      oneOf(d.kind, ['Percent', 'Fixed'], 'Concession type');
+      oneOf(d.category, ['Sibling', 'Staff Ward', 'Scholarship', 'Merit', 'Financial Aid', 'Other'], 'Category');
+      amt(d, 'value', 'Value', { allowZero: false });
+      assertAcademicYear(d.academic_year);
+      const cur = id ? await one('SELECT * FROM fee_concessions WHERE id=$1', [id]) : {};
+      const m = { ...cur, ...d };
+      if (m.kind === 'Percent' && +m.value > 100) throw bad('A percentage concession cannot be more than 100%');
+      if (!id && !(await one('SELECT 1 FROM students WHERE id=$1', [d.student_id]))) throw bad('Student not found');
+      if (d.fee_type === '') d.fee_type = null;
+      if (d.is_active == null && !id) d.is_active = true;
+      return id ? d : { ...d, created_by: req.user.id };
+    },
+    // open (unpaid) invoices of the student follow the concession at once
+    afterSave: async (row) => { await reapplyConcessions(null, row.student_id); },
+    beforeDelete: async (id) => {
+      const f = await one('UPDATE fee_concessions SET is_active=FALSE WHERE id=$1 RETURNING student_id', [id]);
+      await reapplyConcessions(null, f.student_id);
+    } },
+
+  // ---------- Grading scale ----------
+  grading_scale: { table: 'grading_scale', module: 'exams', fields: ['min_percent', 'grade', 'grade_point', 'remark'], list: 'SELECT * FROM grading_scale', order: 't.min_percent DESC',
+    viewMw: (req, res, next) => next(),
+    beforeSave: async (d, req, id) => {
+      need(d, id, 'min_percent', 'grade');
+      if (d.min_percent != null && !(+d.min_percent >= 0 && +d.min_percent <= 100)) throw bad('Minimum % must be between 0 and 100');
+      if (d.grade_point != null && !(+d.grade_point >= 0 && +d.grade_point <= 10)) throw bad('Grade point must be between 0 and 10');
+      if ('grade' in d) { d.grade = String(d.grade || '').trim(); if (!d.grade || d.grade.length > 10) throw bad('Grade must be 1-10 characters'); }
+      if (d.min_percent != null && (await one('SELECT 1 FROM grading_scale WHERE min_percent=$1 AND id<>$2', [d.min_percent, id || 0]))) throw bad(`A grade already starts at ${d.min_percent}%`);
+      return d;
+    },
+    beforeDelete: async () => { if ((await count('SELECT COUNT(*)::int AS n FROM grading_scale')) <= 1) throw bad('At least one grade is needed'); } },
+
 };
 
 /* ---------- leave helpers (also used by the staff self-service) ---------- */

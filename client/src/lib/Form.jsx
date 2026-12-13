@@ -119,7 +119,7 @@ export function FieldInput({ f, value, onChange, values }) {
     case 'checkbox':
       return <label className="check"><input type="checkbox" checked={!!value} onChange={(e) => onChange(e.target.checked)} /> {f.checkLabel || 'Yes'}</label>;
     case 'section': // f.course(values) gives the class id
-      return <SectionSelect courseId={f.course ? f.course(values) : values.course_id} value={v} onChange={(x) => onChange(x)} />;
+      return <SectionSelect courseId={f.course ? f.course(values) : values.course_id} value={v} onChange={(x) => onChange(x)} allowAll={f.allowAll} />;
     case 'image':
       return <ImageInput value={v} onChange={onChange} />;
     default:

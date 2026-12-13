@@ -3,7 +3,7 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const { one, many, query, tx } = require('../db');
 const { perm } = require('../auth');
-const { todayISO, studentFull, notify, randomPassword, bad, money, assertNotFuture, isISODate, currentAcademicYear } = require('../services');
+const { todayISO, studentFull, notify, randomPassword, bad, money, assertNotFuture, isISODate, currentAcademicYear, workingDays: schoolWorkingDays, weeklyOff, isoDow, addDaysISO, concessionFor, lateFeeRule, lateFeeFor, round2 } = require('../services');
 const PAYMENT_MODES = ['Cash', 'UPI', 'Card', 'Cheque', 'Bank Transfer', 'Online'];
 const { nextCode, STUDENT_NAME } = require('../resources');
 
@@ -20,25 +20,32 @@ r.post('/fees/generate', perm('fees', true), async (req, res, next) => {
     const students = student_id ? await many(`SELECT id, course_id, academic_year FROM students WHERE id=$1 AND status='Active'`, [student_id])
       : await many(`SELECT id, course_id, academic_year FROM students WHERE status='Active' AND ($1::int IS NULL OR course_id=$1) AND ($2::text IS NULL OR section=$2)`, [course_id || null, section || null]);
     if (!students.length) return res.status(400).json({ error: 'No active students match this selection' });
-    let created = 0, skipped = 0;
+    // monthly / quarterly fees get the month in their name, so every month has its own invoice (Tuition Fee - April 2026)
+    const monthLabel = new Date(due_date + 'T00:00:00').toLocaleString('en-IN', { month: 'long', year: 'numeric' });
+    let created = 0, skipped = 0, concessions = 0;
     await tx(async (c) => {
       for (const s of students) {
         let amt = amount; let refundable = false;
+        const fs = (await c.query('SELECT * FROM fee_structures WHERE course_id=$1 AND fee_type=$2', [s.course_id, fee_type])).rows[0];
         if (!amt) {
-          const fs = (await c.query('SELECT * FROM fee_structures WHERE course_id=$1 AND fee_type=$2', [s.course_id, fee_type])).rows[0];
           if (!fs) { skipped++; continue; }
           amt = fs.amount; refundable = fs.refundable;
         }
-        const desc = description || fee_type;
-        const dup = await c.query('SELECT 1 FROM fee_invoices WHERE student_id=$1 AND description=$2 AND academic_year=$3', [s.id, desc, s.academic_year || (ay && ay.value)]);
+        const freq = fs ? fs.frequency : null;
+        const desc = description || (['Monthly', 'Quarterly'].includes(freq) ? `${fee_type} - ${monthLabel}` : fee_type);
+        const year = s.academic_year || (ay && ay.value);
+        const dup = await c.query('SELECT 1 FROM fee_invoices WHERE student_id=$1 AND description=$2 AND academic_year=$3', [s.id, desc, year]);
         if (dup.rowCount) { skipped++; continue; }
+        const conc = await concessionFor(c, s.id, fee_type, year, amt);
+        if (conc) concessions++;
+        const net = round2(+amt - conc);
         const no = await nextCode('fee_invoices', 'invoice_no', 'INV', 6, c);
-        await c.query('INSERT INTO fee_invoices (invoice_no, student_id, fee_type, description, amount, due_date, academic_year, refundable) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
-          [no, s.id, fee_type, desc, amt, due_date, s.academic_year || (ay && ay.value), refundable]);
+        await c.query('INSERT INTO fee_invoices (invoice_no, student_id, fee_type, description, amount, gross_amount, concession, due_date, academic_year, refundable, status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',
+          [no, s.id, fee_type, desc, net, amt, conc, due_date, year, refundable, net > 0 ? 'Unpaid' : 'Paid']);
         created++;
       }
     });
-    res.json({ created, skipped });
+    res.json({ created, skipped, concessions });
   } catch (e) { next(e); }
 });
 
@@ -52,7 +59,13 @@ r.post('/fees/collect', perm('fees', true), async (req, res, next) => {
     if (!PAYMENT_MODES.includes(payment_mode)) return res.status(400).json({ error: `Payment mode must be one of: ${PAYMENT_MODES.join(', ')}` });
     if (payment_mode !== 'Cash' && ['Cheque', 'Bank Transfer'].includes(payment_mode) && !reference_no) return res.status(400).json({ error: `Reference / ${payment_mode === 'Cheque' ? 'cheque' : 'transaction'} number is required for ${payment_mode}` });
     assertNotFuture(payment_date, 'Payment date');
-    const fine = money(req.body.fine, 'Fine'), discount = money(req.body.discount, 'Discount');
+    const discount = money(req.body.discount, 'Discount');
+    // late fee: worked out from the school's rule when the counter does not type a fine
+    const rule = await lateFeeRule();
+    const lineInvoices = await many('SELECT * FROM fee_invoices WHERE id = ANY($1::int[]) AND student_id=$2', [lines.map((l) => +l.invoice_id), student_id]);
+    const lateDue = lineInvoices.map((i) => ({ id: i.id, due: lateFeeFor(i, rule, payment_date || todayISO()) }));
+    const autoFine = round2(lateDue.reduce((a, x) => a + x.due, 0));
+    const fine = req.body.fine === '' || req.body.fine == null ? autoFine : money(req.body.fine, 'Fine');
     const feeTotal = lines.reduce((a, l) => a + +l.amount, 0);
     if (discount > feeTotal + fine) return res.status(400).json({ error: 'Discount cannot be more than the amount being paid' });
     const receipt = await tx(async (c) => {
@@ -70,6 +83,14 @@ r.post('/fees/collect', perm('fees', true), async (req, res, next) => {
         const paid = +inv.paid_amount + +a.amount;
         await c.query('UPDATE fee_invoices SET paid_amount=$1, status=$2 WHERE id=$3', [paid, paid >= +inv.amount ? 'Paid' : 'Partial', inv.id]);
         first = false;
+      }
+      // the fine collected settles the late fee of these invoices (so it is not asked again)
+      let left = fine;
+      for (const x of lateDue) {
+        if (left <= 0) break;
+        const part = Math.min(left, x.due);
+        if (part > 0) await c.query('UPDATE fee_invoices SET late_fee_paid = late_fee_paid + $1 WHERE id=$2', [part, x.id]);
+        left = round2(left - part);
       }
       return no;
     });
@@ -99,6 +120,15 @@ r.post('/fees/refund', perm('fees', true), async (req, res, next) => {
     });
     res.json({ receipt_no: out });
   } catch (e) { next(e); }
+});
+
+// Late fee rule (Fees → Settings)
+const LATE_KEYS = ['late_fee_enabled', 'late_fee_mode', 'late_fee_amount', 'late_fee_grace_days', 'late_fee_max'];
+r.get('/fees/settings', perm('fees'), async (req, res, next) => {
+  try { res.json(await require('./system').readSettings(LATE_KEYS)); } catch (e) { next(e); }
+});
+r.put('/fees/settings', perm('fees', true), async (req, res, next) => {
+  try { await require('./system').saveSettings(req.body, LATE_KEYS); res.json(await require('./system').readSettings(LATE_KEYS)); } catch (e) { next(e); }
 });
 
 r.get('/fees/student/:id', perm('fees'), async (req, res, next) => {
@@ -235,9 +265,14 @@ r.put('/hr/leaves/:id/decision', perm('hr', true), async (req, res, next) => {
     if (cur.user_id && cur.user_id === req.user.id) return res.status(403).json({ error: 'You cannot approve or reject your own leave' });
     const l = await one('UPDATE leaves SET status=$1, approved_by=$2 WHERE id=$3 RETURNING *', [status, req.user.id, req.params.id]);
     if (status === 'Approved') {
-      await query(`INSERT INTO staff_attendance (staff_id, att_date, status, remarks)
-        SELECT $1, d::date, 'On Leave', $4 FROM generate_series($2::date, $3::date, '1 day') d WHERE EXTRACT(DOW FROM d) <> 0
-        ON CONFLICT (staff_id, att_date) DO UPDATE SET status='On Leave', remarks=EXCLUDED.remarks`, [l.staff_id, l.start_date, l.end_date, l.leave_type + ' leave']);
+      // staff attendance shows "On Leave" on the working days of the leave (weekly off / holidays are left alone)
+      const off = await weeklyOff();
+      const hol = await many(`SELECT start_date, end_date FROM calendar_events WHERE event_type='Holiday' AND audience IN ('All','Staff') AND start_date <= $2 AND end_date >= $1`, [l.start_date, l.end_date]);
+      for (let d = l.start_date; d <= l.end_date; d = addDaysISO(d, 1)) {
+        if (off.includes(isoDow(d)) || hol.some((h) => d >= h.start_date && d <= h.end_date)) continue;
+        await query(`INSERT INTO staff_attendance (staff_id, att_date, status, remarks) VALUES ($1,$2,'On Leave',$3)
+          ON CONFLICT (staff_id, att_date) DO UPDATE SET status='On Leave', remarks=EXCLUDED.remarks`, [l.staff_id, d, l.leave_type + ' leave']);
+      }
     }
     const st = await one('SELECT user_id FROM staff WHERE id=$1', [l.staff_id]);
     if (st) await notify(st.user_id, `Leave ${status}`, `Your ${l.leave_type} leave (${l.start_date} to ${l.end_date}) is ${status}.`, '/my/leaves');
@@ -245,7 +280,6 @@ r.put('/hr/leaves/:id/decision', perm('hr', true), async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
-const workingDays = (y, m) => { let n = 0; const d = new Date(y, m - 1, 1); while (d.getMonth() === m - 1) { if (d.getDay() !== 0) n++; d.setDate(d.getDate() + 1); } return n; };
 
 r.post('/hr/payroll/generate', perm('hr', true), async (req, res, next) => {
   try {
@@ -253,9 +287,10 @@ r.post('/hr/payroll/generate', perm('hr', true), async (req, res, next) => {
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month || '')) return res.status(400).json({ error: 'Month (YYYY-MM) required' });
     if (month > todayISO().slice(0, 7)) return res.status(400).json({ error: 'Payroll cannot be generated for a future month' });
     const [y, m] = month.split('-').map(Number);
-    const wd = workingDays(y, m);
     const start = `${month}-01`;
     const endISO = `${month}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`;
+    // working days of the month: weekly off days and staff holidays (School Calendar) are not counted
+    const wd = Math.max(1, await schoolWorkingDays(start, endISO));
     const staff = await many(`SELECT * FROM staff WHERE status='Active'`);
     let generated = 0, skipped = 0;
     await tx(async (c) => {
@@ -264,10 +299,16 @@ r.post('/hr/payroll/generate', perm('hr', true), async (req, res, next) => {
         const ex = (await c.query('SELECT * FROM payroll WHERE staff_id=$1 AND pay_month=$2', [s.id, month])).rows[0];
         if (ex && ex.status === 'Paid') { skipped++; continue; }
         // unpaid days = approved Unpaid leave days + Absent days (from staff attendance)
-        const unpaidLeave = (await c.query(`SELECT COALESCE(SUM(LEAST(end_date,$3::date) - GREATEST(start_date,$2::date) + 1),0) AS d FROM leaves WHERE staff_id=$1 AND status='Approved' AND leave_type='Unpaid' AND start_date <= $3 AND end_date >= $2`, [s.id, start, endISO])).rows[0].d;
+        // unpaid leave: only its working days inside this month
+        let unpaidLeave = 0;
+        for (const lv of (await c.query(`SELECT start_date, end_date FROM leaves WHERE staff_id=$1 AND status='Approved' AND leave_type='Unpaid' AND start_date <= $3 AND end_date >= $2`, [s.id, start, endISO])).rows) {
+          unpaidLeave += await schoolWorkingDays(lv.start_date > start ? lv.start_date : start, lv.end_date < endISO ? lv.end_date : endISO, c);
+        }
+        // joined during this month: the working days before joining are not paid
+        const beforeJoining = s.joining_date && s.joining_date > start ? await schoolWorkingDays(start, addDaysISO(s.joining_date, -1), c) : 0;
         const absent = (await c.query(`SELECT COUNT(*)::int AS d FROM staff_attendance WHERE staff_id=$1 AND att_date BETWEEN $2 AND $3 AND status='Absent'`, [s.id, start, endISO])).rows[0].d;
         const halfDays = (await c.query(`SELECT COUNT(*)::int AS d FROM staff_attendance WHERE staff_id=$1 AND att_date BETWEEN $2 AND $3 AND status='Half Day'`, [s.id, start, endISO])).rows[0].d;
-        const unpaidDays = Math.min(wd, +unpaidLeave + absent + halfDays * 0.5);
+        const unpaidDays = Math.min(wd, +unpaidLeave + absent + halfDays * 0.5 + beforeJoining);
         const gross = +s.basic_salary + +s.allowances;
         const leaveDed = Math.min(gross, Math.round((gross / wd) * unpaidDays));
         // salary advance recovery (max 25% of gross per month, never more than what is left after leave deduction)

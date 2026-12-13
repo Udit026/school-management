@@ -4,7 +4,7 @@ import { BarChart, Bar, PieChart, Pie, Cell, XAxis, YAxis, Tooltip, ResponsiveCo
 import { Wallet, Receipt, TriangleAlert, Undo2, IndianRupee, Printer, Landmark, TrendingUp, TrendingDown, Building2, Wrench, ShieldCheck, PiggyBank, FilePlus2 } from 'lucide-react';
 import { api, fmtDate, inr, inrShort, today, classLabel } from '../lib/api';
 import { useAuth } from '../lib/auth';
-import { CrudTable } from '../lib/CrudPage';
+import { CrudTable, CrudPage } from '../lib/CrudPage';
 import { DataTable, exportCSV } from '../lib/DataTable';
 import { LookupSelect, FormFields } from '../lib/Form';
 import { Badge, Empty, Loading, Modal, PageHeader, Stat, Tabs, toast, useFetch, Avatar } from '../lib/ui';
@@ -24,10 +24,14 @@ export function CollectFees() {
   const [receipt, setReceipt] = useState(null);
   const [slip, setSlip] = useState(false);
   const [refund, setRefund] = useState(null);
-  const load = () => { if (!sid) { setD(null); return; } api.get('/fees/student/' + sid).then((x) => { setD(x); setAlloc({}); }).catch(toast.error); };
+  const [fineTouched, setFineTouched] = useState(false);
+  const load = () => { if (!sid) { setD(null); return; } api.get('/fees/student/' + sid).then((x) => { setD(x); setAlloc({}); setFineTouched(false); }).catch(toast.error); };
   useEffect(load, [sid]);
   const pending = d ? d.invoices.filter((i) => ['Unpaid', 'Partial'].includes(i.status)) : [];
   const total = Object.values(alloc).reduce((a, v) => a + (+v || 0), 0);
+  // late fee of the selected invoices (school's rule, Fees → Late Fee Rule); the counter can still change it
+  const lateFee = pending.filter((i) => alloc[i.id] != null).reduce((a, i) => a + (+i.late_fee || 0), 0);
+  useEffect(() => { if (!fineTouched) setPay((p) => ({ ...p, fine: Math.round(lateFee * 100) / 100 })); }, [lateFee, fineTouched]);
   const selectAll = () => setAlloc(Object.fromEntries(pending.map((i) => [i.id, i.balance])));
   const collect = async () => {
     if ((+pay.fine || 0) < 0 || (+pay.discount || 0) < 0) return toast.error('Fine and discount cannot be negative');
@@ -48,7 +52,8 @@ export function CollectFees() {
           <div className="grid">
             <div className="card card-pad row wrap" style={{ gap: 16 }}>
               <Avatar name={d.student.first_name + ' ' + d.student.last_name} src={d.student.photo_url} size="lg" />
-              <div className="grow"><h2>{d.student.first_name} {d.student.last_name}</h2><div className="muted">{classLabel(d.student.course_name, d.student.section)} · {d.student.admission_no}{d.student.status !== 'Active' && <> · <Badge>{d.student.status}</Badge></>}</div><div className="small faint">Father: {d.student.father_name} · {d.student.father_phone}</div></div>
+              <div className="grow"><h2>{d.student.first_name} {d.student.last_name}</h2><div className="muted">{classLabel(d.student.course_name, d.student.section)} · {d.student.admission_no}{d.student.status !== 'Active' && <> · <Badge>{d.student.status}</Badge></>}</div><div className="small faint">Father: {d.student.father_name} · {d.student.father_phone}</div>
+                {d.student.concessions?.some((c) => c.is_active) && <div className="small mt">{d.student.concessions.filter((c) => c.is_active).map((c) => <Badge key={c.id} color="green" plain>{c.category}: {c.kind === 'Percent' ? `${c.value}%` : inr(c.value)} off {c.fee_type || 'all fees'}</Badge>)}</div>}</div>
               <div className="right"><div className="small muted">Total dues</div><div style={{ fontSize: 26, fontWeight: 800, color: d.dues.fees ? 'var(--danger)' : 'var(--success)' }}>{inr(d.dues.fees)}</div><button className="btn btn-xs" onClick={() => setSlip(true)}><Printer size={12} /> Payment slip</button></div>
             </div>
             <div className="card">
@@ -57,8 +62,8 @@ export function CollectFees() {
                 <table className="table"><thead><tr><th /><th>Description</th><th>Due</th><th className="num">Balance</th><th style={{ width: 140 }}>Pay now</th></tr></thead>
                   <tbody>{pending.map((i) => (
                     <tr key={i.id}><td><input type="checkbox" checked={alloc[i.id] != null} onChange={(e) => { const a = { ...alloc }; if (e.target.checked) a[i.id] = i.balance; else delete a[i.id]; setAlloc(a); }} /></td>
-                      <td><b>{i.description}</b><div className="tiny faint">{i.invoice_no} {i.status === 'Partial' && `· paid ${inr(i.paid_amount)}`}</div></td>
-                      <td><span style={{ color: i.overdue ? 'var(--danger)' : undefined }}>{fmtDate(i.due_date)}</span>{i.overdue && <div><Badge>Overdue</Badge></div>}</td>
+                      <td><b>{i.description}</b><div className="tiny faint">{i.invoice_no} {i.status === 'Partial' && `· paid ${inr(i.paid_amount)}`}{+i.concession > 0 && ` · concession ${inr(i.concession)}`}</div></td>
+                      <td><span style={{ color: i.overdue ? 'var(--danger)' : undefined }}>{fmtDate(i.due_date)}</span>{i.overdue && <div><Badge>Overdue</Badge></div>}{+i.late_fee > 0 && <div className="tiny" style={{ color: 'var(--danger)' }}>late fee {inr(i.late_fee)}</div>}</td>
                       <td className="num bold">{inr(i.balance)}</td>
                       <td>{alloc[i.id] != null && <input type="number" className="input input-sm" max={i.balance} value={alloc[i.id]} onChange={(e) => setAlloc({ ...alloc, [i.id]: e.target.value })} />}</td></tr>
                   ))}</tbody></table>
@@ -82,7 +87,7 @@ export function CollectFees() {
               <div className="grid" style={{ gap: 12 }}>
                 <div className="field"><label>Payment mode</label><div className="row wrap" style={{ gap: 6 }}>{MODES.map((m) => <button key={m} className={`chip-btn ${pay.payment_mode === m ? 'active' : ''}`} onClick={() => setPay({ ...pay, payment_mode: m })}>{m}</button>)}</div></div>
                 {pay.payment_mode !== 'Cash' && <div className="field"><label>Reference / Txn / Cheque no</label><input className="input" value={pay.reference_no || ''} onChange={(e) => setPay({ ...pay, reference_no: e.target.value })} /></div>}
-                <div className="form-grid"><div className="field"><label>Late fine</label><input type="number" min={0} className="input" value={pay.fine} onChange={(e) => setPay({ ...pay, fine: e.target.value })} /></div><div className="field"><label>Discount</label><input type="number" min={0} className="input" value={pay.discount} onChange={(e) => setPay({ ...pay, discount: e.target.value })} /></div></div>
+                <div className="form-grid"><div className="field"><label>Late fine{lateFee > 0 && !fineTouched ? ' (auto)' : ''}</label><input type="number" min={0} className="input" value={pay.fine} onChange={(e) => { setFineTouched(true); setPay({ ...pay, fine: e.target.value }); }} /></div><div className="field"><label>Discount</label><input type="number" min={0} className="input" value={pay.discount} onChange={(e) => setPay({ ...pay, discount: e.target.value })} /></div></div>
                 <div className="field"><label>Date</label><input type="date" className="input" max={today()} value={pay.payment_date} onChange={(e) => setPay({ ...pay, payment_date: e.target.value })} /></div>
                 <div className="field"><label>Remarks</label><input className="input" value={pay.remarks || ''} onChange={(e) => setPay({ ...pay, remarks: e.target.value })} /></div>
                 <div className="divider" style={{ margin: '4px 0' }} />
@@ -108,20 +113,20 @@ export function FeeInvoices() {
   const { can, academicYear } = useAuth();
   const [gen, setGen] = useState(null);
   const [rk, setRk] = useState(0);
-  const generate = async () => { try { const r = await api.post('/fees/generate', gen); toast.success(`${r.created} invoices created, ${r.skipped} skipped`); setGen(null); setRk((k) => k + 1); } catch (e) { toast.error(e); } };
+  const generate = async () => { try { const r = await api.post('/fees/generate', gen); toast.success(`${r.created} invoices created, ${r.skipped} skipped${r.concessions ? `, ${r.concessions} with concession` : ''}`); setGen(null); setRk((k) => k + 1); } catch (e) { toast.error(e); } };
   return (
     <>
       <PageHeader title="Invoices / Dues" subtitle="All fee invoices raised to students.">{can('fees', true) && <button className="btn btn-primary" onClick={() => setGen({ due_date: today() })}><FilePlus2 size={16} /> Generate Invoices</button>}</PageHeader>
       <CrudTable resource="fee_invoices" module="fees" title="Invoice" reloadKey={rk} canDelete
         filters={[{ name: 'course_id', label: 'Class', type: 'lookup', lookup: 'courses' }, { name: 'section', label: 'Section', type: 'section' }, { name: 'status', label: 'Status', options: ['Unpaid', 'Partial', 'Paid', 'Refunded'] }, { name: 'fee_type', label: 'Fee type', type: 'lookup', lookup: 'fee_types' }, { name: 'overdue', label: 'Overdue', options: [{ value: 'true', label: 'Overdue only' }] }]}
         columns={[{ label: 'Invoice', key: 'invoice_no', render: (r) => <span className="mono">{r.invoice_no}</span> }, { label: 'Student', key: 'student_name', render: (r) => <><b>{r.student_name}</b><div className="tiny faint">{r.admission_no} · {classLabel(r.course_name, r.section)}</div></> }, { label: 'Description', key: 'description' }, { label: 'Due', key: 'due_date', render: (r) => fmtDate(r.due_date) },
-          { label: 'Amount', key: 'amount', num: true, render: (r) => inr(r.amount) }, { label: 'Paid', key: 'paid_amount', num: true, render: (r) => inr(r.paid_amount) }, { label: 'Balance', key: 'balance', num: true, render: (r) => <b>{inr(r.status === 'Refunded' ? 0 : r.balance)}</b> }, { label: 'Status', key: 'status', render: (r) => <Badge>{r.overdue ? 'Overdue' : r.status}</Badge> }]}
+          { label: 'Amount', key: 'amount', num: true, render: (r) => <>{inr(r.amount)}{+r.concession > 0 && <div className="tiny faint">−{inr(r.concession)} concession</div>}</> }, { label: 'Paid', key: 'paid_amount', num: true, render: (r) => inr(r.paid_amount) }, { label: 'Balance', key: 'balance', num: true, render: (r) => <b>{inr(r.status === 'Refunded' ? 0 : r.balance)}</b> }, { label: 'Status', key: 'status', render: (r) => <Badge>{r.overdue ? 'Overdue' : r.status}</Badge> }]}
         fields={[{ name: 'student_id', label: 'Student', type: 'lookup', lookup: 'students', required: true, full: true, showIf: (v) => !v.id }, { name: 'fee_type', label: 'Fee type', type: 'lookup', lookup: 'fee_types', required: true }, { name: 'description', label: 'Description', required: true }, { name: 'amount', label: 'Amount', type: 'number', required: true }, { name: 'due_date', label: 'Due date', type: 'date', required: true }, { name: 'academic_year', label: 'Academic year' }, { name: 'refundable', label: 'Refundable', type: 'checkbox' }]}
         initial={{ due_date: today(), academic_year: academicYear }} canEditRow={(r) => r.status === 'Unpaid' && !r.paid_amount} canDeleteRow={(r) => r.status === 'Unpaid' && !r.paid_amount}
         rowActions={(r) => can('fees', true) && ['Unpaid', 'Partial'].includes(r.status) && <a className="btn btn-xs btn-primary" href={`/app/fees/collect?student=${r.student_id}`}>Collect</a>} />
       <Modal open={!!gen} onClose={() => setGen(null)} title="Generate invoices" footer={<><button className="btn" onClick={() => setGen(null)}>Cancel</button><button className="btn btn-primary" onClick={generate}>Generate</button></>}>
-        {gen && <><div className="notice info mb small">Creates an invoice for every active student in the class / section (or one student) using the class fee structure amount — or a custom amount. Duplicates (same description in the same academic year) are skipped.</div>
-          <FormFields values={gen} setValues={setGen} fields={[{ name: 'course_id', label: 'Class (blank = all classes)', type: 'lookup', lookup: 'courses' }, { name: 'section', label: 'Section (blank = all)', type: 'section', showIf: (v) => !!v.course_id }, { name: 'student_id', label: 'Or single student', type: 'lookup', lookup: 'students' }, { name: 'fee_type', label: 'Fee type', type: 'lookup', lookup: 'fee_types', required: true }, { name: 'description', label: 'Description', placeholder: 'Tuition Fee - January 2027' }, { name: 'amount', label: 'Custom amount (optional)', type: 'number' }, { name: 'due_date', label: 'Due date', type: 'date', required: true }]} /></>}
+        {gen && <><div className="notice info mb small">Creates an invoice for every active student in the class / section (or one student) using the class fee structure amount — or a custom amount. Monthly and quarterly fees get the month of the due date in their name (Tuition Fee - April 2026), so every month has its own invoice. Duplicates (same description in the same academic year) are skipped. Students' concessions are taken off automatically.</div>
+          <FormFields values={gen} setValues={setGen} fields={[{ name: 'course_id', label: 'Class (blank = all classes)', type: 'lookup', lookup: 'courses' }, { name: 'section', label: 'Section (blank = all)', type: 'section', showIf: (v) => !!v.course_id }, { name: 'student_id', label: 'Or single student', type: 'lookup', lookup: 'students' }, { name: 'fee_type', label: 'Fee type', type: 'lookup', lookup: 'fee_types', required: true }, { name: 'description', label: 'Description (optional)', placeholder: 'automatic, e.g. Tuition Fee - January 2027' }, { name: 'amount', label: 'Custom amount (optional)', type: 'number' }, { name: 'due_date', label: 'Due date', type: 'date', required: true }]} /></>}
       </Modal>
     </>
   );
@@ -293,3 +298,52 @@ export function Assets() {
   );
 }
 
+
+/* ======================= CONCESSIONS ======================= */
+export function Concessions() {
+  const { academicYear } = useAuth();
+  return (
+    <CrudPage heading="Fee Concessions" subtitle="Scholarship, sibling, staff-ward and other concessions. They are taken off the student's open invoices at once, and off every new invoice." resource="fee_concessions" module="fees" title="Concession"
+      filters={[{ name: 'course_id', label: 'Class', type: 'lookup', lookup: 'courses' }, { name: 'category', label: 'Category', options: ['Sibling', 'Staff Ward', 'Scholarship', 'Merit', 'Financial Aid', 'Other'] }, { name: 'is_active', label: 'Status', options: [{ value: 'true', label: 'Active' }, { value: 'false', label: 'Stopped' }] }]}
+      columns={[{ label: 'Student', key: 'student_name', render: (r) => <><b>{r.student_name}</b><div className="tiny faint">{r.admission_no} · {classLabel(r.course_name, r.section)}</div></> },
+        { label: 'Category', key: 'category', render: (r) => <Badge color="purple" plain>{r.category}</Badge> }, { label: 'Concession', key: 'value', render: (r) => <b>{r.kind === 'Percent' ? `${r.value}%` : inr(r.value) + ' per invoice'}</b>, csv: (r) => (r.kind === 'Percent' ? r.value + '%' : r.value) },
+        { label: 'On', key: 'fee_type', render: (r) => r.fee_type || 'All fees' }, { label: 'Year', key: 'academic_year', render: (r) => r.academic_year || 'Every year' }, { label: 'Reason', key: 'reason' },
+        { label: 'Status', key: 'is_active', render: (r) => <Badge>{r.is_active ? 'Active' : 'Inactive'}</Badge>, csv: (r) => (r.is_active ? 'Active' : 'Stopped') }]}
+      fields={[{ name: 'student_id', label: 'Student', type: 'lookup', lookup: 'students', required: true, full: true, showIf: (v) => !v.id },
+        { name: 'category', label: 'Category', type: 'select', options: ['Sibling', 'Staff Ward', 'Scholarship', 'Merit', 'Financial Aid', 'Other'], required: true },
+        { name: 'kind', label: 'Type', type: 'select', options: [{ value: 'Percent', label: '% of the fee' }, { value: 'Fixed', label: 'Fixed ₹ per invoice' }], required: true },
+        { name: 'value', label: 'Value', type: 'number', min: 0, required: true }, { name: 'fee_type', label: 'Only on (blank = all fees)', type: 'lookup', lookup: 'fee_types' },
+        { name: 'academic_year', label: 'Academic year (blank = every year)', placeholder: academicYear }, { name: 'is_active', label: 'Active', type: 'checkbox' }, { name: 'reason', label: 'Reason / reference', type: 'textarea' }]}
+      initial={{ category: 'Scholarship', kind: 'Percent', is_active: true }} />
+  );
+}
+
+/* ======================= LATE FEE RULE ======================= */
+export function LateFeeSettings() {
+  const { can } = useAuth();
+  const { data, setData } = useFetch('/fees/settings');
+  if (!data) return <Loading />;
+  const save = async () => { try { setData(await api.put('/fees/settings', data)); toast.success('Late fee rule saved'); } catch (e) { toast.error(e); } };
+  const ex = (() => {
+    const amt = +data.late_fee_amount || 0, grace = +data.late_fee_grace_days || 0, max = +data.late_fee_max || 0;
+    let fee = data.late_fee_mode === 'Per Day' ? amt * Math.max(0, 15 - grace) : data.late_fee_mode === 'Per Month' ? amt * Math.ceil(Math.max(0, 15 - grace) / 30) : 15 > grace ? amt : 0;
+    if (max > 0) fee = Math.min(fee, max);
+    return fee;
+  })();
+  return (
+    <>
+      <PageHeader title="Late Fee Rule" subtitle="When it is switched on, the late fee is worked out by itself after the due date and filled in at Collect Fees (the counter can still change or waive it)." />
+      <div className="card card-pad" style={{ maxWidth: 640 }}>
+        <FormFields values={data} setValues={setData} fields={[
+          { name: 'late_fee_enabled', label: 'Late fee', type: 'select', options: [{ value: 'true', label: 'On' }, { value: 'false', label: 'Off' }] },
+          { name: 'late_fee_mode', label: 'How it is charged', type: 'select', options: [{ value: 'Fixed', label: 'Fixed amount once' }, { value: 'Per Day', label: 'Per day late' }, { value: 'Per Month', label: 'Per month late' }] },
+          { name: 'late_fee_amount', label: 'Amount (₹)', type: 'number', min: 0 },
+          { name: 'late_fee_grace_days', label: 'Grace days after the due date', type: 'number', min: 0, max: 90 },
+          { name: 'late_fee_max', label: 'Maximum late fee per invoice (0 = no limit)', type: 'number', min: 0 },
+        ]} />
+        <div className="notice info mt small" style={{ display: 'block' }}>Example: an invoice paid 15 days after its due date → late fee <b>{inr(ex)}</b>{data.late_fee_enabled !== 'true' && ' (rule is off)'}.</div>
+        {can('fees', true) && <button className="btn btn-primary mt" onClick={save}>Save</button>}
+      </div>
+    </>
+  );
+}

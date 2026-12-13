@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Printer, ShoppingCart, Plus, Minus, Trash2, Search, Ticket, Bus, Award, BookOpen, Briefcase, CalendarCheck, Wallet, Receipt } from 'lucide-react';
-import { api, fmtDate, inr, today, fmtDateTime } from '../lib/api';
+import { api, fmtDate, inr, today, fmtDateTime, classLabel } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { DataTable } from '../lib/DataTable';
 import { FormFields } from '../lib/Form';
@@ -14,8 +14,19 @@ export function MyTimetable() {
   return (
     <>
       <PageHeader title={user.role === 'teacher' ? 'My Time Table' : 'Class Time Table'}><button className="btn" onClick={() => window.print()}><Printer size={16} /> Print</button></PageHeader>
-      <div className="card card-pad print-area">{loading || !data ? <Loading /> : !data.entries.length ? <Empty text="No time table assigned" /> : <TimetableGrid periods={data.periods} entries={data.entries} mode={user.role === 'teacher' ? 'teacher' : 'class'} />}</div>
+      <div className="card card-pad print-area">{loading || !data ? <Loading /> : !data.entries.length ? <Empty text="No time table assigned" /> : <TimetableGrid periods={data.periods} entries={data.entries} weeklyOff={data.weekly_off} mode={user.role === 'teacher' ? 'teacher' : 'class'} />}</div>
+      {user.role === 'teacher' && <MySubstitutions />}
     </>
+  );
+}
+
+// periods a teacher takes in place of an absent colleague
+function MySubstitutions() {
+  const { data } = useFetch('/substitutions/mine');
+  if (!data || !data.length) return null;
+  return (
+    <div className="card mt"><div className="card-head"><h3>Extra periods (substitution)</h3></div>
+      <table className="table"><tbody>{data.map((z) => <tr key={z.id}><td><b>{fmtDate(z.sub_date)}</b></td><td>P{z.period_no} <span className="tiny faint">{z.start_time?.slice(0, 5)}–{z.end_time?.slice(0, 5)}</span></td><td>{classLabel(z.course_name, z.section)}</td><td>{z.subject_name}</td></tr>)}</tbody></table></div>
   );
 }
 
@@ -37,10 +48,11 @@ export function MyFees() {
     <>
       <PageHeader title="Fees" subtitle="Invoices, payments and receipts."><button className="btn btn-primary" onClick={() => setPrint('slip')}><Printer size={16} /> Payment Slip</button></PageHeader>
       <div className="grid g3 mb">
-        <Stat icon={Wallet} label="Total fees" value={inr(s.dues.fee_total)} /><Stat icon={Receipt} label="Paid" value={inr(s.dues.fee_paid)} tone="success" /><Stat icon={Wallet} label="Due" value={inr(s.dues.fees)} tone={s.dues.fees ? 'danger' : 'success'} />
+        <Stat icon={Wallet} label="Total fees" value={inr(s.dues.fee_total)} /><Stat icon={Receipt} label="Paid" value={inr(s.dues.fee_paid)} tone="success" /><Stat icon={Wallet} label="Due" value={inr(s.dues.fees)} hint={s.dues.late_fee ? `+ late fee ${inr(s.dues.late_fee)} so far` : undefined} tone={s.dues.fees ? 'danger' : 'success'} />
       </div>
+      {s.concessions?.some((c) => c.is_active) && <div className="notice ok mb small">Concession: {s.concessions.filter((c) => c.is_active).map((c) => `${c.category} ${c.kind === 'Percent' ? c.value + '%' : inr(c.value)} on ${c.fee_type || 'all fees'}`).join(' · ')}</div>}
       <div className="grid g2">
-        <div className="card"><div className="card-head"><h3>Invoices</h3></div><table className="table"><tbody>{s.invoices.map((i) => <tr key={i.id}><td><b>{i.description}</b><div className="tiny faint">{i.invoice_no} · due {fmtDate(i.due_date)}</div></td><td className="num">{inr(i.amount)}</td><td><Badge>{i.overdue ? 'Overdue' : i.status}</Badge></td></tr>)}</tbody></table></div>
+        <div className="card"><div className="card-head"><h3>Invoices</h3></div><table className="table"><tbody>{s.invoices.map((i) => <tr key={i.id}><td><b>{i.description}</b><div className="tiny faint">{i.invoice_no} · due {fmtDate(i.due_date)}{+i.concession > 0 && ` · concession ${inr(i.concession)}`}{+i.late_fee > 0 && ` · late fee ${inr(i.late_fee)}`}</div></td><td className="num">{inr(i.amount)}</td><td><Badge>{i.overdue ? 'Overdue' : i.status}</Badge></td></tr>)}</tbody></table></div>
         <div className="card"><div className="card-head"><h3>Payments</h3></div>{s.payments.length ? <table className="table"><tbody>{s.payments.map((p) => <tr key={p.id}><td><b>{p.fee_type}</b><div className="tiny faint">{p.receipt_no} · {fmtDate(p.payment_date)} · {p.payment_mode}</div></td><td className="num">{inr(p.amount)}</td><td><button className="btn btn-xs" onClick={() => setPrint(p.receipt_no)}>Receipt</button></td></tr>)}</tbody></table> : <Empty text="No payments" />}</div>
       </div>
       <Modal open={!!print} onClose={() => setPrint(null)} title="Print" size="lg" printable>{print === 'slip' ? <PaymentSlip s={s} /> : print && <FeeReceipt no={print} mine />}</Modal>

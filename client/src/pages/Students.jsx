@@ -40,6 +40,7 @@ export function StudentList() {
   return (
     <>
       <PageHeader title="Students" subtitle="View, search and manage all students course-wise and ID-wise.">
+        {can('students', true) && <button className="btn" onClick={() => nav('/app/students/import')}><Upload size={16} /> Import from Excel</button>}
         {can('students', true) && <button className="btn btn-primary" onClick={() => nav('/app/students/new')}><UserPlus size={16} /> New Admission</button>}
       </PageHeader>
       <DataTable columns={cols} rows={d.rows} loading={loading} page={page} total={d.total} limit={25} onPage={setPage} onRowClick={(s) => nav('/app/students/' + s.id)}

@@ -97,8 +97,9 @@ export const FeeStructure = () => (
 );
 
 /* ---------------- Time Table ---------------- */
-export function TimetableGrid({ periods, entries, mode = 'class', onCell, editable }) {
-  const days = [1, 2, 3, 4, 5, 6];
+export function TimetableGrid({ periods, entries, mode = 'class', onCell, editable, weeklyOff = [7] }) {
+  // the school's working days (Settings → weekly off)
+  const days = [1, 2, 3, 4, 5, 6, 7].filter((d) => !weeklyOff.includes(d));
   const cell = (d, p) => entries.filter((e) => e.day_of_week === d && e.period_no === p);
   return (
     <div className="table-wrap">
@@ -108,13 +109,14 @@ export function TimetableGrid({ periods, entries, mode = 'class', onCell, editab
           {days.map((d) => (
             <tr key={d}><td className="day">{DAYS[d]}</td>
               {periods.map((p) => {
+                if (p.is_break) return <td key={p.period_no} className="break">{p.label || 'Break'}</td>;
                 const es = cell(d, p.period_no);
                 return (
                   <td key={p.period_no} className={`${es.length ? 'filled' : ''} ${editable ? 'editable' : ''}`} onClick={() => editable && onCell?.(d, p.period_no, es[0])}>
                     {es.map((e) => (
                       <div key={e.id}>
                         <div className="sub">{e.subject_name}</div>
-                        <div className="tiny muted">{mode === 'teacher' ? `${e.course_name} – ${e.section}` : mode === 'subject' ? `${e.course_name}` : e.teacher_name}</div>
+                        <div className="tiny muted">{mode === 'teacher' ? classLabel(e.course_name, e.section) : mode === 'subject' ? classLabel(e.course_name, e.section) : e.teacher_name}</div>
                         {e.room && <div className="tiny faint">{e.room}</div>}
                       </div>
                     ))}
@@ -176,7 +178,7 @@ export function Timetable() {
       <div className="card card-pad print-area">
         <h3 className="mb">Time Table {title && `· ${title}`}</h3>
         {!ready ? <Empty text={mode === 'class' ? 'Select a class and section' : 'Select a filter to view time table'} /> : loading || !data ? <Loading /> : !data.periods.length ? <Empty text={editable ? 'No periods defined yet — click "Periods & timings" to add the school\'s periods first' : 'No periods defined yet'} /> :
-          <TimetableGrid periods={data.periods} entries={data.entries} mode={mode} editable={editable && mode === 'class'} onCell={(d, p, e) => setEdit({ day_of_week: d, period_no: p, subject_id: e?.subject_id || '', staff_id: e?.staff_id || '', room: e?.room || '' })} />}
+          <TimetableGrid periods={data.periods} entries={data.entries} weeklyOff={data.weekly_off} mode={mode} editable={editable && mode === 'class'} onCell={(d, p, e) => setEdit({ day_of_week: d, period_no: p, subject_id: e?.subject_id || '', staff_id: e?.staff_id || '', room: e?.room || '' })} />}
       </div>
       <Modal open={!!edit} onClose={() => setEdit(null)} title={edit ? `${DAYS[edit.day_of_week]} · Period ${edit.period_no}` : ''} size="sm"
         footer={<><button className="btn" onClick={() => setEdit(null)}>Cancel</button><button className="btn btn-primary" onClick={saveCell}>Save</button></>}>
@@ -190,13 +192,15 @@ export function Timetable() {
       </Modal>
       <Modal open={showPeriods} onClose={() => { setShowPeriods(false); reload(); }} title="Periods & timings" size="lg">
         <div className="notice info mb small" style={{ display: 'block' }}>
-          Add the school day's periods once (number, start and end time). They are the columns of every class's time table.
+          Add the school day's periods once (number, start and end time). They are the columns of every class's time table. Mark lunch / recess as a break.
+          The days shown follow the weekly off in Settings.
           A period already used in the time table cannot be deleted or renumbered until those entries are cleared.
         </div>
         <CrudTable resource="periods" module="timetable" title="Period" limit={50}
-          columns={[{ label: 'Period', key: 'period_no', num: true, render: (r) => <b>P{r.period_no}</b> }, { label: 'Start', key: 'start_time', render: (r) => fmtTime(r.start_time) }, { label: 'End', key: 'end_time', render: (r) => fmtTime(r.end_time) }, { label: 'Label', key: 'label' }]}
+          columns={[{ label: 'Period', key: 'period_no', num: true, render: (r) => <b>P{r.period_no}</b> }, { label: 'Start', key: 'start_time', render: (r) => fmtTime(r.start_time) }, { label: 'End', key: 'end_time', render: (r) => fmtTime(r.end_time) }, { label: 'Label', key: 'label' }, { label: 'Break', key: 'is_break', render: (r) => (r.is_break ? <Badge color="amber">Break</Badge> : '') }]}
           fields={[{ name: 'period_no', label: 'Period number', type: 'number', min: 1, required: true }, { name: 'label', label: 'Label', placeholder: 'Period 1, Lunch…' },
-            { name: 'start_time', label: 'Start time', type: 'time', required: true }, { name: 'end_time', label: 'End time', type: 'time', required: true }]} />
+            { name: 'start_time', label: 'Start time', type: 'time', required: true }, { name: 'end_time', label: 'End time', type: 'time', required: true },
+            { name: 'is_break', label: 'Break (lunch / recess)', type: 'checkbox', checkLabel: 'No subject in this period' }]} />
       </Modal>
     </>
   );
@@ -210,13 +214,15 @@ export function MarkAttendance() {
   const [date, setDate] = useState(today());
   const [subject, setSubject] = useState('');
   const [rows, setRows] = useState(null);
+  const [info, setInfo] = useState({});
   const [saving, setSaving] = useState(false);
   const subjects = useLookup('subjects', { course_id: course });
   useEffect(() => {
     if (!course) { setRows(null); return; }
     setRows(null);
-    api.get('/attendance/sheet', { course_id: course, section, date, subject_id: subject }).then((d) => setRows(d.rows.map((r) => ({ ...r, status: r.status || '' })))).catch(toast.error);
+    api.get('/attendance/sheet', { course_id: course, section, date, subject_id: subject }).then((d) => { setInfo({ closed: d.closed, allowed: d.allowed }); setRows(d.rows.map((r) => ({ ...r, status: r.status || '' }))); }).catch(toast.error);
   }, [course, section, date, subject]);
+  const blocked = !!info.closed || info.allowed === false;
   const setAll = (st) => setRows(rows.map((r) => ({ ...r, status: st })));
   const save = async () => {
     const missing = rows.filter((r) => !r.status).length;
@@ -243,12 +249,14 @@ export function MarkAttendance() {
       </div>
       {!course ? <div className="card"><Empty text="Select a class to start marking attendance" icon={CalendarCheck} /></div> : !rows ? <Loading /> : (
         <div className="card">
+          {info.closed && <div className="notice warn" style={{ margin: 12 }}><TriangleAlert size={16} /> School is closed: {info.closed}. Attendance cannot be marked for this day.</div>}
+          {!info.closed && info.allowed === false && <div className="notice warn" style={{ margin: 12 }}><TriangleAlert size={16} /> You are not the class teacher of this class / section and do not teach it, so you cannot mark its attendance.</div>}
           <div className="table-tools">
             <button className="btn btn-sm btn-success" onClick={() => setAll('Present')}><CheckCheck size={15} /> Mark all present</button>
             <button className="btn btn-sm" onClick={() => setAll('Absent')}>Mark all absent</button>
             <div className="grow" />
             {counts.map(([s, n]) => <Badge key={s}>{s}: {n}</Badge>)}
-            <button className="btn btn-primary btn-sm" disabled={saving || !rows.length} onClick={save}><Save size={15} /> {saving ? 'Saving…' : 'Save Attendance'}</button>
+            <button className="btn btn-primary btn-sm" disabled={saving || !rows.length || blocked} onClick={save}><Save size={15} /> {saving ? 'Saving…' : 'Save Attendance'}</button>
           </div>
           {!rows.length ? <Empty text="No active students in this class / section" /> : (
             <table className="table"><thead><tr>{showSection && <th>Section</th>}<th>Roll</th><th>Student</th><th>Status</th><th className="hide-sm">Remarks</th></tr></thead>
@@ -334,14 +342,6 @@ export function SmsLog() {
 }
 
 /* ---------------- Exams & Instructor Reports ---------------- */
-export const Exams = () => {
-  const { academicYear } = useAuth();
-  return <CrudPage heading="Exams" subtitle="Create exams / tests for each class." resource="exams" module="exams" title="Exam"
-    filters={[{ name: 'course_id', label: 'Class', type: 'lookup', lookup: 'courses' }]}
-    columns={[{ label: 'Exam', key: 'name', render: (r) => <b>{r.name}</b> }, { label: 'Class', key: 'course_name' }, { label: 'Year', key: 'academic_year' }, { label: 'Date', key: 'exam_date', render: (r) => fmtDate(r.exam_date) }]}
-    fields={[{ name: 'name', label: 'Exam name', required: true }, { name: 'course_id', label: 'Class', type: 'lookup', lookup: 'courses', required: true }, { name: 'academic_year', label: 'Academic year', placeholder: academicYear }, { name: 'exam_date', label: 'Date', type: 'date' }]} initial={{ academic_year: academicYear }} />;
-};
-
 export function MarksEntry() {
   const [exam, setExam] = useState('');
   const [examObj, setExamObj] = useState(null);
@@ -350,32 +350,46 @@ export function MarksEntry() {
   const [topic, setTopic] = useState('Overall');
   const [max, setMax] = useState(100);
   const [rows, setRows] = useState(null);
+  const [meta, setMeta] = useState({});
   const subjects = useLookup(examObj ? 'subjects' : null, { course_id: examObj?.course_id });
   useEffect(() => {
     if (!exam || !subject) { setRows(null); return; }
-    api.get('/exams/marks-sheet', { exam_id: exam, subject_id: subject, topic, section }).then((d) => { setRows(d.rows); if (d.rows.find((r) => r.max_marks)) setMax(d.rows.find((r) => r.max_marks).max_marks); }).catch(toast.error);
+    api.get('/exams/marks-sheet', { exam_id: exam, subject_id: subject, topic, section }).then((d) => {
+      setRows(d.rows.map((r) => ({ ...r, absent: !!r.is_absent, obtained: r.is_absent ? '' : r.obtained })));
+      setMeta({ paper: d.paper, allowed: d.allowed });
+      // the datesheet fixes the maximum of the whole paper
+      if (topic === 'Overall' && d.paper) setMax(d.paper.max_marks);
+      else if (d.rows.find((r) => r.max_marks)) setMax(d.rows.find((r) => r.max_marks).max_marks);
+    }).catch(toast.error);
   }, [exam, subject, topic, section]);
+  const locked = topic === 'Overall' && !!meta.paper;
+  const set = (i, patch) => { const x = [...rows]; x[i] = { ...x[i], ...patch }; setRows(x); };
   const save = async () => {
-    if (rows.some((r) => r.obtained !== '' && r.obtained != null && (+r.obtained < 0 || +r.obtained > +max))) return toast.error(`Marks must be between 0 and ${max}`);
-    try { const r = await api.post('/exams/marks', { exam_id: exam, subject_id: subject, topic, max_marks: max, records: rows }); toast.success(`Marks saved (${r.saved})`); } catch (e) { toast.error(e); }
+    if (rows.some((r) => !r.absent && r.obtained !== '' && r.obtained != null && (+r.obtained < 0 || +r.obtained > +max))) return toast.error(`Marks must be between 0 and ${max}`);
+    try { const r = await api.post('/exams/marks', { exam_id: exam, subject_id: subject, topic, max_marks: max, records: rows.map((x) => ({ student_id: x.student_id, obtained: x.obtained, absent: x.absent, remarks: x.remarks })) }); toast.success(`Marks saved (${r.saved})`); } catch (e) { toast.error(e); }
   };
+  const pass = meta.paper && meta.paper.pass_marks != null ? +meta.paper.pass_marks : null;
   return (
     <>
-      <PageHeader title="Marks Entry" subtitle="Enter marks by exam, subject and topic." />
+      <PageHeader title="Marks Entry" subtitle="Enter marks by exam, subject and topic. Tick Absent for a student who missed the paper. Students see marks only after the result is published (Exams & Datesheet)." />
       <div className="card card-pad mb"><div className="filters">
         <div style={{ minWidth: 280 }}><LookupSelect lookup="exams" value={exam} onChange={(v, o) => { setExam(v); setExamObj(o); setSubject(''); }} placeholder="Select exam" /></div>
         <select className="input" value={subject} onChange={(e) => setSubject(e.target.value)} disabled={!exam}><option value="">Select subject</option>{subjects.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
         <div style={{ minWidth: 150 }}><SectionSelect courseId={examObj?.course_id} value={section} onChange={setSection} allowAll includeClosed /></div>
         <input className="input" style={{ width: 160 }} value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="Topic (Overall)" />
-        <div className="row"><span className="small muted">Max</span><input className="input" type="number" style={{ width: 90 }} value={max} onChange={(e) => setMax(e.target.value)} /></div>
+        <div className="row"><span className="small muted">Max</span><input className="input" type="number" style={{ width: 90 }} value={max} disabled={locked} title={locked ? 'Set in the datesheet' : ''} onChange={(e) => setMax(e.target.value)} /></div>
+        {meta.paper && <span className="small muted">Paper on {fmtDate(meta.paper.exam_date)}{pass != null ? ` · pass ${pass}` : ''}</span>}
       </div></div>
       {!rows ? <div className="card"><Empty text="Select exam and subject" /></div> : (
         <div className="card">
-          <div className="table-tools"><span className="muted small">{rows.length} students</span><div className="grow" /><button className="btn btn-primary btn-sm" onClick={save}><Save size={15} /> Save Marks</button></div>
-          <table className="table"><thead><tr><th>Roll</th><th>Student</th><th style={{ width: 130 }}>Marks / {max}</th><th>Remarks</th></tr></thead>
+          {meta.allowed === false && <div className="notice warn" style={{ margin: 12 }}><TriangleAlert size={16} /> You do not teach this subject in this class / section, so you cannot enter its marks.</div>}
+          <div className="table-tools"><span className="muted small">{rows.length} students · {rows.filter((r) => r.absent).length} absent</span><div className="grow" /><button className="btn btn-primary btn-sm" disabled={meta.allowed === false} onClick={save}><Save size={15} /> Save Marks</button></div>
+          <table className="table"><thead><tr><th>Roll</th><th>Student</th><th style={{ width: 130 }}>Marks / {max}</th><th style={{ width: 90 }}>Absent</th><th>Remarks</th></tr></thead>
             <tbody>{rows.map((r, i) => <tr key={r.student_id}><td>{r.section && !section ? `${r.section}-` : ''}{r.roll_no}</td><td><b>{r.student_name}</b><div className="tiny faint">{r.admission_no}</div></td>
-              <td><input className="input input-sm" type="number" min={0} max={max} value={r.obtained ?? ''} onChange={(e) => { const x = [...rows]; x[i] = { ...r, obtained: e.target.value }; setRows(x); }} /></td>
-              <td><input className="input input-sm" value={r.remarks || ''} onChange={(e) => { const x = [...rows]; x[i] = { ...r, remarks: e.target.value }; setRows(x); }} /></td></tr>)}</tbody></table>
+              <td><input className="input input-sm" type="number" min={0} max={max} disabled={r.absent} value={r.absent ? '' : r.obtained ?? ''} placeholder={r.absent ? 'AB' : ''}
+                style={pass != null && !r.absent && r.obtained !== '' && r.obtained != null && +r.obtained < pass ? { borderColor: 'var(--danger)' } : undefined} onChange={(e) => set(i, { obtained: e.target.value })} /></td>
+              <td><label className="check"><input type="checkbox" checked={!!r.absent} onChange={(e) => set(i, { absent: e.target.checked, obtained: e.target.checked ? '' : r.obtained })} /> AB</label></td>
+              <td><input className="input input-sm" value={r.remarks || ''} onChange={(e) => set(i, { remarks: e.target.value })} /></td></tr>)}</tbody></table>
         </div>
       )}
     </>
@@ -388,9 +402,9 @@ export function StudentReportView({ list }) {
     <div className="grid">
       {list.map((e) => (
         <div key={e.exam_id} className="card">
-          <div className="card-head"><h3>{e.exam_name} <span className="faint small">{fmtDate(e.exam_date)}</span></h3><div className="row"><Badge color="purple" plain>{e.obtained}/{e.max}</Badge><Badge color={e.percentage >= 60 ? 'green' : 'amber'} plain>{e.percentage}% · {e.grade}</Badge></div></div>
+          <div className="card-head"><h3>{e.exam_name} <span className="faint small">{fmtDate(e.exam_date)}</span>{e.published === false && <Badge color="gray">Not published</Badge>}</h3><div className="row"><Badge color="purple" plain>{e.obtained}/{e.max}</Badge><Badge color={e.percentage >= 60 ? 'green' : 'amber'} plain>{e.percentage}% · {e.grade}</Badge>{e.result && <Badge>{e.result}</Badge>}</div></div>
           <table className="table"><thead><tr><th>Subject</th><th>Topic</th><th className="num">Marks</th><th style={{ width: '30%' }}>Performance</th><th>Remarks</th></tr></thead>
-            <tbody>{e.items.map((x, i) => <tr key={i}><td className="bold">{x.subject}</td><td>{x.topic}</td><td className="num">{x.obtained}/{x.max_marks}</td><td><div className="progress"><div style={{ width: `${(x.obtained / x.max_marks) * 100}%` }} /></div></td><td className="small muted">{x.remarks}</td></tr>)}</tbody></table>
+            <tbody>{e.items.map((x, i) => <tr key={i}><td className="bold">{x.subject}</td><td>{x.topic}</td><td className="num">{x.is_absent ? <Badge color="red">Absent</Badge> : `${x.obtained}/${x.max_marks}`}</td><td><div className="progress"><div style={{ width: `${x.is_absent ? 0 : (x.obtained / x.max_marks) * 100}%` }} /></div></td><td className="small muted">{x.grade && x.grade !== 'AB' ? <Badge color="purple" plain>{x.grade}</Badge> : null} {x.remarks}</td></tr>)}</tbody></table>
         </div>
       ))}
     </div>
@@ -415,11 +429,11 @@ export function InstructorReports() {
       <div className="print-area">
         {tab === 'class' && (!exam ? <div className="card"><Empty text="Select an exam" /></div> : rep.loading || !rep.data ? <Loading /> : (
           <div className="grid">
-            <div className="card"><div className="card-head"><h3>Subject averages · {rep.data.exam.name} · {classLabel(rep.data.exam.course_name, rep.data.exam.section)}</h3></div>
+            <div className="card"><div className="card-head"><h3>Subject averages · {rep.data.exam.name} · {classLabel(rep.data.exam.course_name, rep.data.exam.section)}</h3>{rep.data.summary && <div className="row"><Badge color="green" plain>Passed {rep.data.summary.passed}</Badge><Badge color="red" plain>Not passed {rep.data.summary.failed}</Badge></div>}</div>
               <div className="card-body" style={{ height: 240 }}><ResponsiveContainer><BarChart data={rep.data.subjectStats}><CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} /><XAxis dataKey="name" tick={{ fontSize: 11 }} /><YAxis domain={[0, 100]} unit="%" width={40} tick={{ fontSize: 11 }} /><Tooltip {...tip} /><Bar dataKey="average" name="Average %" fill="#6366f1" radius={[6, 6, 0, 0]} /></BarChart></ResponsiveContainer></div></div>
             <div className="card table-wrap"><table className="table">
-              <thead><tr><th>Rank</th><th>Student</th>{rep.data.subjects.map((s) => <th key={s.id} className="num">{s.name}</th>)}<th className="num">Total</th><th className="num">%</th><th>Grade</th></tr></thead>
-              <tbody>{rep.data.rows.map((r) => <tr key={r.id}><td><b>{r.rank ? '#' + r.rank : '—'}</b></td><td><b>{r.student_name}</b><div className="tiny faint">{r.section ? `Sec ${r.section} · ` : ''}Roll {r.roll_no}</div></td>{rep.data.subjects.map((s) => <td key={s.id} className="num">{r.subjects[s.id] ?? '—'}</td>)}<td className="num bold">{r.obtained}/{r.max}</td><td className="num">{r.percentage}</td><td><Badge color="purple" plain>{r.grade}</Badge></td></tr>)}</tbody>
+              <thead><tr><th>Rank</th><th>Student</th>{rep.data.subjects.map((s) => <th key={s.id} className="num">{s.name}</th>)}<th className="num">Total</th><th className="num">%</th><th>Grade</th><th>Result</th></tr></thead>
+              <tbody>{rep.data.rows.map((r) => <tr key={r.id}><td><b>{r.rank ? '#' + r.rank : '—'}</b></td><td><b>{r.student_name}</b><div className="tiny faint">{r.section ? `Sec ${r.section} · ` : ''}Roll {r.roll_no}</div></td>{rep.data.subjects.map((s) => <td key={s.id} className="num" style={r.failed_subjects?.includes(s.id) || r.subjects[s.id] === 'AB' ? { color: 'var(--danger)', fontWeight: 600 } : undefined}>{r.subjects[s.id] ?? '—'}</td>)}<td className="num bold">{r.obtained}/{r.max}</td><td className="num">{r.percentage}</td><td><Badge color="purple" plain>{r.grade}</Badge></td><td>{r.result ? <Badge>{r.result}</Badge> : '—'}</td></tr>)}</tbody>
             </table></div>
           </div>
         ))}

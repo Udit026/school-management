@@ -1,6 +1,6 @@
 import { useNavigate, Link } from 'react-router-dom';
 import { AreaChart, Area, BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Legend } from 'recharts';
-import { Users, Briefcase, Wallet, CalendarCheck, Library, Mail, Package, TriangleAlert, Receipt, Clock, Ticket, BookMarked, HelpCircle, Megaphone, CircleDollarSign } from 'lucide-react';
+import { Users, Briefcase, Wallet, CalendarCheck, Library, Mail, Package, TriangleAlert, Receipt, Clock, Ticket, BookMarked, HelpCircle, Megaphone, CircleDollarSign, CalendarRange, NotebookPen } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { fmtDate, inr, inrShort, fmtTime, timeAgo, classLabel } from '../lib/api';
 import { Badge, Loading, Stat, useFetch, Empty, Progress, Avatar } from '../lib/ui';
@@ -31,11 +31,24 @@ function TodayTable({ rows, showClass }) {
         <table className="table"><tbody>
           {rows.map((r) => (
             <tr key={r.period_no}><td style={{ width: 70 }}><Badge color="purple" plain>P{r.period_no}</Badge></td>
-              <td><div className="bold">{r.subject_name}</div><div className="tiny faint">{showClass ? classLabel(r.course_name, r.section) : r.teacher_name}{r.room ? ` · ${r.room}` : ''}</div></td>
+              <td><div className="bold">{r.subject_name} {r.substitute && <Badge color="amber" plain>{showClass ? 'Substitution' : 'Substitute teacher'}</Badge>}</div><div className="tiny faint">{showClass ? classLabel(r.course_name, r.section) : r.teacher_name}{r.room ? ` · ${r.room}` : ''}</div></td>
               <td className="right small muted nowrap">{fmtTime(r.start_time)} – {fmtTime(r.end_time)}</td></tr>
           ))}
         </tbody></table>
       ) : <Empty text="No classes scheduled today" />}
+    </div>
+  );
+}
+
+// holidays & events of the coming weeks (School Calendar)
+function Upcoming({ list }) {
+  return (
+    <div className="card">
+      <div className="card-head"><h3 className="row"><CalendarRange size={16} /> Coming up</h3><Link to="/app/calendar" className="small">Calendar →</Link></div>
+      {list?.length ? <table className="table"><tbody>{list.map((e) => (
+        <tr key={e.id}><td style={{ width: 120 }}><b className="small">{fmtDate(e.start_date)}</b>{e.end_date !== e.start_date && <div className="tiny faint">to {fmtDate(e.end_date)}</div>}</td>
+          <td><span className={`ev ev-${e.event_type}`} style={{ borderRadius: 6, padding: '1px 7px', fontSize: 11 }}>{e.event_type}</span> <span className="small">{e.title}</span></td></tr>))}</tbody></table>
+        : <Empty text="Nothing planned for the next 30 days" />}
     </div>
   );
 }
@@ -69,6 +82,13 @@ function StudentDash({ d }) {
             {!d.recentMarks.length && <Empty text="No marks yet" />}
           </div>
         </div>
+      </div>
+      <div className="grid g2 mt">
+        <div className="card">
+          <div className="card-head"><h3 className="row"><NotebookPen size={16} /> Homework</h3><Link to="/app/my/homework" className="small">All homework →</Link></div>
+          {d.homework?.length ? <table className="table"><tbody>{d.homework.map((h) => <tr key={h.id}><td><b className="small">{h.title}</b><div className="tiny faint">{h.subject_name || 'General'}</div></td><td className="small nowrap">due {fmtDate(h.due_date)}</td><td>{h.my_status ? <Badge color={h.my_status === 'Done' ? 'green' : h.my_status === 'Not Done' ? 'red' : 'amber'}>{h.my_status}</Badge> : null}</td></tr>)}</tbody></table> : <Empty text="No homework due" />}
+        </div>
+        <Upcoming list={d.upcoming} />
       </div>
       <div className="grid g2 mt">
         <div className="card">
@@ -114,6 +134,11 @@ function TeacherDash({ d }) {
           </div>
         </div>
       )}
+      <div className="grid g2 mt">
+        <Upcoming list={d.upcoming} />
+        <div className="card"><div className="card-head"><h3 className="row"><NotebookPen size={16} /> Homework</h3><Link to="/app/homework" className="small">Give homework →</Link></div>
+          <div className="card-pad small muted">Give homework to your classes and tick who did it; parents are told.</div></div>
+      </div>
       <div className="grid g2 mt">
         <div className="card"><div className="card-head"><h3>My Leave Requests</h3><Link to="/app/my/staff" className="small">Apply →</Link></div>
           {d.myLeaves.length ? <table className="table"><tbody>{d.myLeaves.map((l) => <tr key={l.id}><td>{l.leave_type}<div className="tiny faint">{fmtDate(l.start_date)} – {fmtDate(l.end_date)}</div></td><td>{l.days} d</td><td><Badge>{l.status}</Badge></td></tr>)}</tbody></table> : <Empty text="No leave requests" />}
@@ -224,6 +249,7 @@ function AdminDash({ d, role }) {
             <table className="table"><tbody>{d.overdueList.map((i) => <tr key={i.id}><td><div className="bold small">{i.title}</div><div className="tiny faint">{i.borrower_name}</div></td><td className="small">Due {fmtDate(i.due_date)}</td><td className="num" style={{ color: 'var(--danger)' }}>{inr(i.current_fine)}</td></tr>)}</tbody></table>
           </div>
         )}
+        <Upcoming list={d.upcoming} />
         <Notices list={d.notices} />
       </div>
     </>
@@ -243,6 +269,7 @@ export default function Dashboard() {
           <div><div className="crumbs">{new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</div><h1>{greet}, {user.name.split(' ')[0]} 👋</h1><p>Here's what's happening at your school today.</p></div>
         </div>
       )}
+      {data.closedToday && <div className="notice warn mb"><CalendarRange size={16} /> <span><b>School is closed today:</b> {data.closedToday}</span></div>}
       {['student', 'parent'].includes(user.role) ? <StudentDash d={data} /> : user.role === 'teacher' ? <TeacherDash d={data} /> : <AdminDash d={data} role={user.role} />}
     </>
   );

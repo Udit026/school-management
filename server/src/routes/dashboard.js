@@ -1,7 +1,7 @@
 const express = require('express');
 const { one, many } = require('../db');
 const { can } = require('../auth');
-const { todayISO, staffForUser, resolveStudentId, studentFull, libSettings, calcFine } = require('../services');
+const { todayISO, staffForUser, resolveStudentId, studentFull, libSettings, calcFine, closedReason } = require('../services');
 
 const r = express.Router();
 
@@ -22,10 +22,17 @@ r.get('/', async (req, res, next) => {
         out.issues = s.issues.filter((i) => i.status === 'Issued');
         out.upcomingFees = s.invoices.filter((i) => ['Unpaid', 'Partial'].includes(i.status)).slice(0, 5);
         out.coupons = s.coupons.filter((c) => c.status === 'Issued').length;
-        out.today = await many(`SELECT t.period_no, x.name AS subject_name, st.first_name || ' ' || COALESCE(st.last_name,'') AS teacher_name, p.start_time, p.end_time, t.room
+        // today's periods; a substitute teacher (if arranged) replaces the usual one
+        out.today = await many(`SELECT t.period_no, x.name AS subject_name, COALESCE(ss.first_name || ' ' || COALESCE(ss.last_name,''), st.first_name || ' ' || COALESCE(st.last_name,'')) AS teacher_name,
+            (sub.id IS NOT NULL) AS substitute, p.start_time, p.end_time, t.room
           FROM timetable t LEFT JOIN subjects x ON x.id=t.subject_id LEFT JOIN staff st ON st.id=t.staff_id LEFT JOIN periods p ON p.period_no=t.period_no
-          WHERE t.course_id=$1 AND t.section IS NOT DISTINCT FROM $2 AND t.day_of_week=$3 ORDER BY t.period_no`, [s.course_id, s.section, dow]);
-        out.recentMarks = await many(`SELECT e.name AS exam_name, x.name AS subject, m.obtained, m.max_marks FROM marks m JOIN exams e ON e.id=m.exam_id JOIN subjects x ON x.id=m.subject_id WHERE m.student_id=$1 AND m.topic='Overall' ORDER BY e.exam_date DESC, x.id LIMIT 6`, [sid]);
+          LEFT JOIN substitutions sub ON sub.sub_date=$4 AND sub.course_id=t.course_id AND sub.section IS NOT DISTINCT FROM t.section AND sub.period_no=t.period_no
+          LEFT JOIN staff ss ON ss.id=sub.substitute_staff_id
+          WHERE t.course_id=$1 AND t.section IS NOT DISTINCT FROM $2 AND t.day_of_week=$3 ORDER BY t.period_no`, [s.course_id, s.section, dow, today]);
+        out.homework = await many(`SELECT h.id, h.title, h.due_date, h.assigned_date, x.name AS subject_name, hs.status AS my_status FROM homework h LEFT JOIN subjects x ON x.id=h.subject_id
+          LEFT JOIN homework_status hs ON hs.homework_id=h.id AND hs.student_id=$3
+          WHERE h.course_id=$1 AND (h.section IS NULL OR h.section IS NOT DISTINCT FROM $2) AND h.due_date >= CURRENT_DATE ORDER BY h.due_date, h.id LIMIT 8`, [s.course_id, s.section, sid]);
+        out.recentMarks = await many(`SELECT e.name AS exam_name, x.name AS subject, m.obtained, m.max_marks FROM marks m JOIN exams e ON e.id=m.exam_id JOIN subjects x ON x.id=m.subject_id WHERE m.student_id=$1 AND m.topic='Overall' AND e.results_published ORDER BY e.exam_date DESC, x.id LIMIT 6`, [sid]);
         out.attTrend = await many(`SELECT att_date, status FROM attendance WHERE student_id=$1 AND subject_id IS NULL ORDER BY att_date DESC LIMIT 20`, [sid]);
       }
     }
@@ -33,9 +40,15 @@ r.get('/', async (req, res, next) => {
     if (u.role === 'teacher') {
       const st = await staffForUser(u.id);
       out.staff = st;
-      out.today = await many(`SELECT t.period_no, t.course_id, t.section, c.name AS course_name, x.name AS subject_name, p.start_time, p.end_time, t.room
-        FROM timetable t JOIN courses c ON c.id=t.course_id LEFT JOIN subjects x ON x.id=t.subject_id LEFT JOIN periods p ON p.period_no=t.period_no
-        WHERE t.staff_id=$1 AND t.day_of_week=$2 ORDER BY t.period_no`, [st ? st.id : 0, dow]);
+      // own periods (minus the ones given to a substitute today) + periods this teacher takes as a substitute today
+      out.today = await many(`SELECT * FROM (
+          SELECT t.period_no, t.course_id, t.section, c.name AS course_name, x.name AS subject_name, p.start_time, p.end_time, t.room, FALSE AS substitute
+          FROM timetable t JOIN courses c ON c.id=t.course_id LEFT JOIN subjects x ON x.id=t.subject_id LEFT JOIN periods p ON p.period_no=t.period_no
+          WHERE t.staff_id=$1 AND t.day_of_week=$2 AND NOT EXISTS (SELECT 1 FROM substitutions z WHERE z.sub_date=$3 AND z.course_id=t.course_id AND z.section IS NOT DISTINCT FROM t.section AND z.period_no=t.period_no)
+          UNION ALL
+          SELECT z.period_no, z.course_id, z.section, c.name, x.name, p.start_time, p.end_time, NULL, TRUE
+          FROM substitutions z JOIN courses c ON c.id=z.course_id LEFT JOIN subjects x ON x.id=z.subject_id LEFT JOIN periods p ON p.period_no=z.period_no
+          WHERE z.substitute_staff_id=$1 AND z.sub_date=$3) q ORDER BY period_no`, [st ? st.id : 0, dow, today]);
       out.myClasses = await many(`SELECT DISTINCT c.id, c.name, c.sort_order, (SELECT COUNT(*) FROM students s WHERE s.course_id=c.id AND s.status='Active') AS students,
           (SELECT COUNT(*) FROM attendance a JOIN students s ON s.id=a.student_id WHERE s.course_id=c.id AND a.att_date=$2 AND a.subject_id IS NULL) AS marked_today
         FROM subjects x JOIN courses c ON c.id=x.course_id WHERE x.teacher_id=$1 ORDER BY c.sort_order`, [st ? st.id : 0, today]);
@@ -81,6 +94,11 @@ r.get('/', async (req, res, next) => {
     if (await can(u, 'finance') && u.role !== 'admin') {
       out.canteen = await one(`SELECT COALESCE(SUM(amount) FILTER (WHERE receipt_date::date = CURRENT_DATE),0) AS today, COUNT(*) FILTER (WHERE receipt_date::date = CURRENT_DATE) AS receipts FROM canteen_receipts`);
     }
+    // school calendar: is today a holiday, and what is coming up
+    const who = ['student', 'parent'].includes(u.role) ? 'Students' : 'Staff';
+    out.closedToday = await closedReason(today, who);
+    out.upcoming = await many(`SELECT id, title, event_type, start_date, end_date, audience FROM calendar_events WHERE end_date >= $1 AND start_date <= $1::date + 30
+      AND ($2 OR audience IN ('All', $3)) ORDER BY start_date, id LIMIT 6`, [today, u.role === 'admin', who]);
     const aud = { student: 'Students', parent: 'Parents', teacher: 'Staff', accountant: 'Staff', librarian: 'Staff' }[u.role] || 'All';
     out.notices = await many(`SELECT id, title, body, audience, created_at FROM notices WHERE audience='All' OR audience=$1 OR $2 ORDER BY id DESC LIMIT 5`, [aud, u.role === 'admin']);
     res.json(out);

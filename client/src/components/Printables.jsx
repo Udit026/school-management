@@ -210,3 +210,70 @@ export function CertificateDoc({ c }) {
     </div>
   );
 }
+
+/* ---------- Exam admit card (one per student; the datesheet comes with it) ---------- */
+export function AdmitCard({ exam, school, papers, s }) {
+  return (
+    <div className="doc page-break">
+      <DocHead school={school || {}} title="Admit Card" subtitle={`${exam.name}${exam.academic_year ? ' · ' + exam.academic_year : ''}`} />
+      <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start' }}>
+        <table style={{ flex: 1, margin: 0 }}><tbody>
+          <tr><th style={{ width: '26%' }}>Student</th><td><b>{s.student_name}</b></td></tr>
+          <tr><th>Class</th><td>{classLabel(exam.course_name, s.section)}</td></tr>
+          <tr><th>Roll No</th><td><b>{s.roll_no ?? '—'}</b></td></tr>
+          <tr><th>Admission No</th><td>{s.admission_no}</td></tr>
+          <tr><th>Father</th><td>{s.father_name || '—'}</td></tr>
+        </tbody></table>
+        <div style={{ width: 110, height: 130, border: '1px solid #cbd5e1', borderRadius: 6, overflow: 'hidden', display: 'grid', placeItems: 'center', color: '#94a3b8', fontSize: 11, flexShrink: 0 }}>
+          {s.photo_url ? <img src={s.photo_url} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : 'Photo'}
+        </div>
+      </div>
+      <table>
+        <thead><tr><th>Date</th><th>Day</th><th>Subject</th><th>Time</th><th>Room</th><th>Invigilator sign</th></tr></thead>
+        <tbody>{papers.map((p) => (
+          <tr key={p.subject_id}><td>{fmtDate(p.exam_date)}</td><td>{new Date(p.exam_date + 'T00:00').toLocaleDateString('en-IN', { weekday: 'short' })}</td><td><b>{p.subject_name}</b></td>
+            <td>{p.start_time ? `${fmtTime(p.start_time)} – ${fmtTime(p.end_time)}` : '—'}</td><td>{p.room || '—'}</td><td style={{ width: 110 }} /></tr>
+        ))}</tbody>
+      </table>
+      {exam.instructions && <div style={{ fontSize: 12, whiteSpace: 'pre-wrap' }}><b>Instructions:</b> {exam.instructions}</div>}
+      <div className="sig"><span>Student's signature</span><span>Class Teacher</span><span>Principal</span></div>
+    </div>
+  );
+}
+
+/* ---------- Report card of one exam ---------- */
+export function ReportCard({ data, c }) {
+  const { exam, school } = data;
+  return (
+    <div className="doc page-break">
+      <DocHead school={school || {}} title="Report Card" subtitle={`${exam.name}${exam.academic_year ? ' · ' + exam.academic_year : ''}`} />
+      <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start' }}>
+        <table style={{ flex: 1, margin: 0 }}><tbody>
+          <tr><th style={{ width: '20%' }}>Student</th><td><b>{c.student_name}</b></td><th style={{ width: '20%' }}>Class</th><td>{classLabel(exam.course_name, c.section)}</td></tr>
+          <tr><th>Admission No</th><td>{c.admission_no}</td><th>Roll No</th><td>{c.roll_no ?? '—'}</td></tr>
+          <tr><th>Father</th><td>{c.father_name || '—'}</td><th>Mother</th><td>{c.mother_name || '—'}</td></tr>
+          <tr><th>Date of Birth</th><td>{fmtDate(c.dob)}</td><th>Class Teacher</th><td>{c.class_teacher || '—'}</td></tr>
+        </tbody></table>
+        {c.photo_url && <img src={c.photo_url} alt="" style={{ width: 96, height: 116, objectFit: 'cover', borderRadius: 6, border: '1px solid #cbd5e1' }} />}
+      </div>
+      <table>
+        <thead><tr><th>Subject</th><th style={{ textAlign: 'right' }}>Max</th><th style={{ textAlign: 'right' }}>Obtained</th><th>Grade</th><th>Result</th></tr></thead>
+        <tbody>{c.subjects.map((s) => (
+          <tr key={s.subject}><td><b>{s.subject}</b></td><td style={{ textAlign: 'right' }}>{s.max ?? '—'}</td><td style={{ textAlign: 'right' }}>{s.obtained ?? '—'}</td><td>{s.grade}</td>
+            <td style={{ color: s.obtained == null ? '#94a3b8' : s.pass ? '#15803d' : '#b91c1c' }}>{s.obtained == null ? '—' : s.obtained === 'AB' ? 'Absent' : s.pass ? 'Pass' : 'Fail'}</td></tr>
+        ))}</tbody>
+        <tfoot><tr><th>Total</th><th style={{ textAlign: 'right' }}>{c.max}</th><th style={{ textAlign: 'right' }}>{c.obtained}</th><th>{c.grade}</th><th>{c.result || '—'}</th></tr></tfoot>
+      </table>
+      <table><tbody><tr>
+        <th>Percentage</th><td><b>{c.percentage}%</b></td>
+        <th>Grade</th><td><b>{c.grade}</b>{c.grade_remark ? ` (${c.grade_remark})` : ''}</td>
+        {data.show_rank && <><th>Rank</th><td>{c.rank ?? '—'}</td></>}
+        <th>Attendance</th><td>{c.attendance && c.attendance.total ? `${c.attendance.present}/${c.attendance.total} (${c.attendance.percentage}%)` : '—'}</td>
+      </tr></tbody></table>
+      <div style={{ fontSize: 12, marginTop: 6 }}><b>Result:</b> <span style={{ color: c.result === 'Pass' ? '#15803d' : '#b91c1c', fontWeight: 700 }}>{c.result === 'Pass' ? 'PASSED' : c.result === 'Fail' ? 'NOT PASSED' : '—'}</span>
+        {data.pass_percent != null && <span style={{ color: '#64748b' }}> · Pass mark {data.pass_percent}% (or the paper's pass marks)</span>}</div>
+      {data.scale && <div style={{ fontSize: 10.5, color: '#64748b', marginTop: 8 }}>Grades: {data.scale.map((g) => `${g.grade} ${g.min_percent}%+`).join(' · ')}</div>}
+      <div className="sig"><span>Class Teacher</span><span>Parent</span><span>Principal</span></div>
+    </div>
+  );
+}

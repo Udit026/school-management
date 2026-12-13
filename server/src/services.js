@@ -1,5 +1,5 @@
 // Shared business helpers
-const { one, many } = require('./db');
+const { one, many, query } = require('./db');
 
 const todayISO = () => {
   const d = new Date();
@@ -40,6 +40,121 @@ async function getSetting(key, def = null, c) {
   return r && r.value !== null && r.value !== '' ? r.value : def;
 }
 const currentAcademicYear = (c) => getSetting('current_academic_year', defaultAcademicYear(), c);
+
+/* ---------- school days: weekly off + holidays from the school calendar ---------- */
+const DAY_NAMES = ['', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+// 1 = Monday ... 7 = Sunday
+const isoDow = (date) => new Date(date + 'T00:00:00').getDay() || 7;
+const parseWeeklyOff = (v) => [...new Set(String(v == null ? '7' : v).split(',').map((x) => parseInt(x, 10)).filter((n) => n >= 1 && n <= 7))].sort();
+const weeklyOff = async (c) => parseWeeklyOff(await getSetting('weekly_off', '7', c));
+const addDaysISO = (date, n) => { const d = new Date(date + 'T00:00:00'); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const daysBetween = (a, b) => Math.round((new Date(b + 'T00:00:00') - new Date(a + 'T00:00:00')) / 86400000);
+
+// Why the school is closed on `date` for students ('Students') or staff ('Staff'); null = open
+async function closedReason(date, who = 'Students', c) {
+  const dow = isoDow(date);
+  if ((await weeklyOff(c)).includes(dow)) return `${DAY_NAMES[dow]} is the weekly off`;
+  const h = await q1(c, `SELECT title FROM calendar_events WHERE event_type='Holiday' AND $1::date BETWEEN start_date AND end_date AND audience IN ('All', $2) ORDER BY id LIMIT 1`, [date, who]);
+  return h ? `${date} is a holiday (${h.title})` : null;
+}
+// working days between two dates (both included) - weekly off days and staff holidays are not counted
+async function workingDays(start, end, c) {
+  const off = await weeklyOff(c);
+  const hol = await qn(c, `SELECT start_date, end_date FROM calendar_events WHERE event_type='Holiday' AND audience IN ('All','Staff') AND start_date <= $2 AND end_date >= $1`, [start, end]);
+  let n = 0;
+  for (let d = start; d <= end; d = addDaysISO(d, 1)) {
+    if (off.includes(isoDow(d))) continue;
+    if (hol.some((h) => d >= h.start_date && d <= h.end_date)) continue;
+    n++;
+  }
+  return n;
+}
+
+/* ---------- what a teacher may work with ---------- */
+// Teachers only mark attendance / enter marks / give homework for their own classes (Settings can switch this off).
+async function teacherScopeOn(user, c) {
+  return user.role === 'teacher' && (await getSetting('restrict_teachers', 'true', c)) === 'true';
+}
+// class teacher of the section, teaches a subject of the class, or has it in the time table / a substitution today
+async function teacherHasClass(user, courseId, section, c) {
+  if (!(await teacherScopeOn(user, c))) return true;
+  const st = await q1(c, 'SELECT id FROM staff WHERE user_id=$1', [user.id]);
+  if (!st) return false;
+  const r = await q1(c, `SELECT (
+      EXISTS (SELECT 1 FROM sections x WHERE x.course_id=$2 AND ($3::text IS NULL OR x.name=$3) AND x.class_teacher_id=$1)
+      OR EXISTS (SELECT 1 FROM subjects x WHERE x.course_id=$2 AND x.teacher_id=$1)
+      OR EXISTS (SELECT 1 FROM timetable t WHERE t.course_id=$2 AND ($3::text IS NULL OR t.section IS NOT DISTINCT FROM $3) AND t.staff_id=$1)
+      OR EXISTS (SELECT 1 FROM substitutions x WHERE x.course_id=$2 AND ($3::text IS NULL OR x.section IS NOT DISTINCT FROM $3) AND x.substitute_staff_id=$1 AND x.sub_date=CURRENT_DATE)
+    ) AS ok`, [st.id, courseId, section || null]);
+  return !!(r && r.ok);
+}
+// teaches this subject (subject teacher or in the time table), or is the class teacher of the section
+async function teacherHasSubject(user, subjectId, section, c) {
+  if (!(await teacherScopeOn(user, c))) return true;
+  const st = await q1(c, 'SELECT id FROM staff WHERE user_id=$1', [user.id]);
+  if (!st) return false;
+  const r = await q1(c, `SELECT (
+      EXISTS (SELECT 1 FROM subjects x WHERE x.id=$2 AND x.teacher_id=$1)
+      OR EXISTS (SELECT 1 FROM timetable t WHERE t.subject_id=$2 AND t.staff_id=$1 AND ($3::text IS NULL OR t.section IS NOT DISTINCT FROM $3))
+      OR EXISTS (SELECT 1 FROM subjects x JOIN sections sec ON sec.course_id=x.course_id WHERE x.id=$2 AND sec.class_teacher_id=$1 AND ($3::text IS NULL OR sec.name=$3))
+    ) AS ok`, [st.id, subjectId, section || null]);
+  return !!(r && r.ok);
+}
+
+/* ---------- grades ---------- */
+const DEFAULT_GRADES = [[91, 'A1', 10, 'Outstanding'], [81, 'A2', 9, 'Excellent'], [71, 'B1', 8, 'Very Good'], [61, 'B2', 7, 'Good'], [51, 'C1', 6, 'Above Average'], [41, 'C2', 5, 'Average'], [33, 'D', 4, 'Pass'], [0, 'E', 0, 'Needs Improvement']]
+  .map(([min_percent, grade, grade_point, remark]) => ({ min_percent, grade, grade_point, remark }));
+async function gradingScale(c) {
+  const rows = await qn(c, 'SELECT min_percent, grade, grade_point, remark FROM grading_scale ORDER BY min_percent DESC');
+  return rows.length ? rows : DEFAULT_GRADES;
+}
+const gradeOf = (pct, scale) => {
+  const g = scale.find((x) => +pct >= +x.min_percent) || scale[scale.length - 1];
+  return g || { grade: '—', grade_point: null, remark: null };
+};
+
+/* ---------- fees: concessions & late fee ---------- */
+const NO_CONCESSION_TYPES = ['Library Fine', 'Security Deposit'];
+const round2 = (n) => Math.round(n * 100) / 100;
+// concession for one invoice of a student (never more than the fee itself)
+async function concessionFor(c, studentId, feeType, academicYear, gross) {
+  if (NO_CONCESSION_TYPES.includes(feeType) || !(+gross > 0)) return 0;
+  const rows = await qn(c, `SELECT kind, value FROM fee_concessions WHERE student_id=$1 AND is_active AND (fee_type IS NULL OR fee_type=$2) AND (academic_year IS NULL OR academic_year=$3)`, [studentId, feeType, academicYear || null]);
+  const total = rows.reduce((a, r) => a + (r.kind === 'Percent' ? (+gross * +r.value) / 100 : +r.value), 0);
+  return round2(Math.min(+gross, total));
+}
+// after a concession is added / changed / removed: open invoices of the student are worked out again
+async function reapplyConcessions(c, studentId) {
+  const open = await qn(c, `SELECT * FROM fee_invoices WHERE student_id=$1 AND status IN ('Unpaid','Partial') FOR UPDATE`, [studentId]);
+  let changed = 0;
+  for (const inv of open) {
+    const gross = inv.gross_amount != null ? +inv.gross_amount : +inv.amount + +inv.concession;
+    const conc = await concessionFor(c, studentId, inv.fee_type, inv.academic_year, gross);
+    const amount = round2(Math.max(+inv.paid_amount, gross - conc));
+    if (amount === +inv.amount && round2(gross - amount) === +inv.concession) continue;
+    const status = +inv.paid_amount >= amount ? 'Paid' : +inv.paid_amount > 0 ? 'Partial' : 'Unpaid';
+    const sql = 'UPDATE fee_invoices SET gross_amount=$1, concession=$2, amount=$3, status=$4 WHERE id=$5';
+    const p = [gross, round2(gross - amount), amount, status, inv.id];
+    if (c) await c.query(sql, p); else await query(sql, p);
+    changed++;
+  }
+  return changed;
+}
+async function lateFeeRule(c) {
+  const rows = await qn(c, `SELECT key, value FROM settings WHERE key LIKE 'late_fee_%'`);
+  const m = Object.fromEntries(rows.map((r) => [r.key, r.value]));
+  return { enabled: m.late_fee_enabled === 'true', mode: m.late_fee_mode || 'Fixed', amount: +m.late_fee_amount || 0, grace: +m.late_fee_grace_days || 0, max: +m.late_fee_max || 0 };
+}
+// late fee still to be paid on an invoice today (or on `onDate`)
+function lateFeeFor(inv, rule, onDate = todayISO()) {
+  if (!rule.enabled || !(rule.amount > 0) || !inv.due_date || !['Unpaid', 'Partial'].includes(inv.status)) return 0;
+  const late = daysBetween(inv.due_date, onDate) - rule.grace;
+  if (late <= 0) return 0;
+  let fee = rule.mode === 'Per Day' ? late * rule.amount : rule.mode === 'Per Month' ? Math.ceil(late / 30) * rule.amount : rule.amount;
+  if (rule.max > 0) fee = Math.min(fee, rule.max);
+  return round2(Math.max(0, fee - (+inv.late_fee_paid || 0)));
+}
+
 
 // Next admission number: <prefix><year><3+ digit serial>, e.g. DPS2026001. Prefix comes from Settings.
 async function nextAdmissionNo(c) {
@@ -138,9 +253,14 @@ async function studentFull(id) {
   const libraryDues = issues.reduce((a, i) => a + (i.status === 'Issued' ? i.current_fine : (i.fine_paid ? 0 : Math.max(0, +i.fine - +i.fine_discount))), 0);
   const transportDues = transport.filter((e) => e.status === 'Active').reduce((a, e) => a + +e.dues, 0);
   att.percentage = att.total ? +(((att.present + att.late) / att.total) * 100).toFixed(1) : 0;
+  // late fee on overdue invoices (when the school has switched it on)
+  const rule = await lateFeeRule();
+  invoices.forEach((i) => { i.late_fee = lateFeeFor(i, rule); });
+  const lateFees = round2(invoices.reduce((a, i) => a + i.late_fee, 0));
+  const concessions = await many(`SELECT * FROM fee_concessions WHERE student_id=$1 ORDER BY is_active DESC, id DESC`, [id]);
   return {
-    ...s, siblings, parents, movements, invoices, payments, issues, transport, certificates, attendance: att, coupons,
-    dues: { fees: feeTotal - feePaid, fee_total: feeTotal, fee_paid: feePaid, library: libraryDues, transport: transportDues },
+    ...s, siblings, parents, movements, invoices, payments, issues, transport, certificates, attendance: att, coupons, concessions,
+    dues: { fees: feeTotal - feePaid, fee_total: feeTotal, fee_paid: feePaid, late_fee: lateFees, library: libraryDues, transport: transportDues },
   };
 }
 
@@ -189,4 +309,6 @@ module.exports = {
   assertStudentQuota, todayISO, libSettings, calcFine, studentFull, resolveStudentId, staffForUser, randomPassword, notify,
   bad, isISODate, assertNotFuture, assertAcademicYear, money, defaultAcademicYear, getSetting, currentAcademicYear, nextAdmissionNo,
   courseOrFail, courseSections, resolveSection, assertSectionCapacity, nextRollNo, assertRollFree, TRANSPORT_DUES_SQL,
+  DAY_NAMES, isoDow, parseWeeklyOff, weeklyOff, addDaysISO, daysBetween, closedReason, workingDays, teacherScopeOn, teacherHasClass, teacherHasSubject,
+  DEFAULT_GRADES, gradingScale, gradeOf, concessionFor, reapplyConcessions, lateFeeRule, lateFeeFor, round2, NO_CONCESSION_TYPES,
 };

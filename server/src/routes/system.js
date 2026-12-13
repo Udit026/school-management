@@ -6,7 +6,7 @@ const { perm, clearPermCache } = require('../auth');
 const { MODULES, ROLES } = require('../permissions');
 const { createBackup, restoreBackup, backupKey } = require('../backup');
 const { storage } = require('../storage');
-const { randomPassword, bad, assertAcademicYear } = require('../services');
+const { randomPassword, bad, assertAcademicYear, parseWeeklyOff, money } = require('../services');
 
 const r = express.Router();
 const view = perm('system');
@@ -19,7 +19,19 @@ const SETTINGS = {
   auto_backup: (v) => { if (!['hourly', 'daily', 'weekly', 'off'].includes(v)) throw bad('Backup frequency must be hourly, daily, weekly or off'); return v; },
   sms_on_attendance: (v) => String(v === true || v === 'true'),
   admission_prefix: (v) => { v = String(v || '').trim().toUpperCase(); if (!/^[A-Z][A-Z0-9/-]{0,11}$/.test(v)) throw bad('Admission number prefix: 1-12 letters / digits, starting with a letter (e.g. DPS)'); return v; },
+  // days the school is closed every week: 1 = Monday ... 7 = Sunday (e.g. "7" or "6,7")
+  weekly_off: (v) => { const list = parseWeeklyOff(Array.isArray(v) ? v.join(',') : v); if (list.length > 3) throw bad('At most 3 weekly off days'); return list.join(','); },
+  restrict_teachers: (v) => String(v === true || v === 'true'),
+  pass_percent: (v) => { const n = Number(v); if (!(n >= 0 && n <= 100)) throw bad('Pass percentage must be between 0 and 100'); return String(n); },
+  report_show_rank: (v) => String(v === true || v === 'true'),
+  late_fee_enabled: (v) => String(v === true || v === 'true'),
+  late_fee_mode: (v) => { if (!['Fixed', 'Per Day', 'Per Month'].includes(v)) throw bad('Late fee type must be Fixed, Per Day or Per Month'); return v; },
+  late_fee_amount: (v) => String(money(v, 'Late fee amount')),
+  late_fee_grace_days: (v) => { const n = Number(v || 0); if (!(Number.isInteger(n) && n >= 0 && n <= 90)) throw bad('Grace days must be a whole number from 0 to 90'); return String(n); },
+  late_fee_max: (v) => String(money(v, 'Maximum late fee')),
 };
+// values shown when a school has not saved a setting yet
+const SETTING_DEFAULTS = { weekly_off: '7', restrict_teachers: 'true', pass_percent: '33', report_show_rank: 'true', late_fee_enabled: 'false', late_fee_mode: 'Fixed', late_fee_amount: '0', late_fee_grace_days: '0', late_fee_max: '0', sms_on_attendance: 'true', auto_backup: 'daily' };
 async function linkedChildrenOk(ids) {
   if (!ids.length) return;
   const n = (await one('SELECT COUNT(*)::int AS n FROM students WHERE id = ANY($1::int[])', [ids.map(Number)])).n;
@@ -140,7 +152,7 @@ r.put('/permissions', edit, adminOnly, async (req, res, next) => {
 });
 
 r.get('/settings', view, async (req, res, next) => {
-  try { const rows = await many('SELECT * FROM settings'); res.json(Object.fromEntries(rows.filter((x) => x.key in SETTINGS).map((x) => [x.key, x.value]))); } catch (e) { next(e); }
+  try { const rows = await many('SELECT * FROM settings'); res.json({ ...SETTING_DEFAULTS, ...Object.fromEntries(rows.filter((x) => x.key in SETTINGS).map((x) => [x.key, x.value])) }); } catch (e) { next(e); }
 });
 r.put('/settings', edit, async (req, res, next) => {
   try {
@@ -199,3 +211,16 @@ r.get('/stats', view, async (req, res, next) => {
 });
 
 module.exports = r;
+// the same checks are used where another module saves its own part of the settings (fees: late fee, exams: grading)
+module.exports.SETTINGS = SETTINGS;
+module.exports.SETTING_DEFAULTS = SETTING_DEFAULTS;
+module.exports.saveSettings = async (body, keys) => {
+  const entries = Object.entries(body || {}).filter(([k]) => keys.includes(k) && k in SETTINGS);
+  if (!entries.length) throw bad('Nothing to save');
+  const clean = entries.map(([k, v]) => [k, SETTINGS[k](v)]);
+  for (const [k, v] of clean) await query('INSERT INTO settings (key, value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value', [k, String(v)]);
+};
+module.exports.readSettings = async (keys) => {
+  const rows = await many('SELECT key, value FROM settings WHERE key = ANY($1::text[])', [keys]);
+  return Object.fromEntries(keys.map((k) => [k, (rows.find((r) => r.key === k) || {}).value ?? SETTING_DEFAULTS[k] ?? '']));
+};

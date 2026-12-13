@@ -3,7 +3,7 @@ import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   GraduationCap, LayoutDashboard, Users, BookOpen, CalendarDays, CalendarCheck, ClipboardList, ArrowRightLeft, Award, Mail, Library, Package, Bus,
   UtensilsCrossed, Wallet, Landmark, Building2, Briefcase, MessagesSquare, ShieldCheck, LogOut, Bell, Moon, Sun, Menu, ChevronRight, User, IdCard,
-  Receipt, ShoppingCart, BarChart3, Ticket, Search, KeyRound,
+  Receipt, ShoppingCart, BarChart3, Ticket, Search, KeyRound, NotebookPen, CalendarRange, FileText,
 } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { useSchool } from '../lib/school';
@@ -15,6 +15,9 @@ const NAV = [
   { section: 'My Portal', roles: ['student', 'parent'] },
   { label: 'My Profile & ID', icon: IdCard, to: '/app/my/profile', roles: ['student', 'parent'] },
   { label: 'Time Table', icon: CalendarDays, to: '/app/my/timetable', roles: ['student', 'parent'] },
+  { label: 'Homework', icon: NotebookPen, to: '/app/my/homework', roles: ['student', 'parent'] },
+  { label: 'Exams & Admit Card', icon: FileText, to: '/app/my/exams', roles: ['student', 'parent'] },
+  { label: 'School Calendar', icon: CalendarRange, to: '/app/calendar', roles: ['student', 'parent'], module: 'calendar' },
   { label: 'Attendance', icon: CalendarCheck, to: '/app/my/attendance', roles: ['student', 'parent'] },
   { label: 'Fees', icon: Receipt, to: '/app/my/fees', roles: ['student', 'parent'] },
   { label: 'Reports & Marks', icon: BarChart3, to: '/app/my/reports', roles: ['student', 'parent'] },
@@ -29,14 +32,17 @@ const NAV = [
 
   { section: 'Academics', staff: true },
   { label: 'Students', icon: Users, module: 'students', staff: true, children: [
-    { label: 'All Students', to: '/app/students', end: true }, { label: 'New Admission', to: '/app/students/new', edit: true }] },
+    { label: 'All Students', to: '/app/students', end: true }, { label: 'New Admission', to: '/app/students/new', edit: true }, { label: 'Import from Excel', to: '/app/students/import', edit: true }] },
   { label: 'Classes & Sections', icon: BookOpen, module: 'info', staff: true, children: [
     { label: 'Courses / Classes', to: '/app/courses' }, { label: 'Sections', to: '/app/sections' }, { label: 'Subjects', to: '/app/subjects' }, { label: 'Syllabus', to: '/app/syllabus' }, { label: 'Fee Structure', to: '/app/fee-structure' }] },
-  { label: 'Time Table', icon: CalendarDays, to: '/app/timetable', module: 'timetable', staff: true },
+  { label: 'Time Table', icon: CalendarDays, module: 'timetable', staff: true, children: [
+    { label: 'Time Table', to: '/app/timetable', end: true }, { label: 'Substitute Teachers', to: '/app/timetable/substitutions' }] },
+  { label: 'School Calendar', icon: CalendarRange, to: '/app/calendar', module: 'calendar', staff: true },
+  { label: 'Homework', icon: NotebookPen, to: '/app/homework', module: 'homework', staff: true },
   { label: 'Attendance', icon: CalendarCheck, module: 'attendance', staff: true, children: [
     { label: 'Mark Attendance', to: '/app/attendance', end: true }, { label: 'Reports', to: '/app/attendance/reports' }, { label: 'Parent SMS Log', to: '/app/attendance/sms' }] },
   { label: 'Exams & Reports', icon: ClipboardList, module: 'exams', staff: true, children: [
-    { label: 'Exams', to: '/app/exams', end: true }, { label: 'Marks Entry', to: '/app/exams/marks' }, { label: 'Instructor Reports', to: '/app/exams/reports' }] },
+    { label: 'Exams & Datesheet', to: '/app/exams', end: true }, { label: 'Marks Entry', to: '/app/exams/marks' }, { label: 'Report Cards', to: '/app/exams/report-cards' }, { label: 'Instructor Reports', to: '/app/exams/reports' }, { label: 'Grading', to: '/app/exams/grading' }] },
   { label: 'Transfer / Promotion', icon: ArrowRightLeft, to: '/app/promotion', module: 'promotion', staff: true },
   { label: 'Certificates', icon: Award, to: '/app/certificates', module: 'certificates', staff: true },
 
@@ -54,7 +60,7 @@ const NAV = [
 
   { section: 'Finance', staff: true },
   { label: 'Fees', icon: Wallet, module: 'fees', staff: true, children: [
-    { label: 'Collect Fees', to: '/app/fees/collect', edit: true }, { label: 'Invoices / Dues', to: '/app/fees/invoices' }, { label: 'Payments', to: '/app/fees/payments' }, { label: 'Fee Reports', to: '/app/fees/reports' }] },
+    { label: 'Collect Fees', to: '/app/fees/collect', edit: true }, { label: 'Invoices / Dues', to: '/app/fees/invoices' }, { label: 'Payments', to: '/app/fees/payments' }, { label: 'Concessions', to: '/app/fees/concessions' }, { label: 'Late Fee Rule', to: '/app/fees/settings' }, { label: 'Fee Reports', to: '/app/fees/reports' }] },
   { label: 'Financial Accounting', icon: Landmark, to: '/app/finance', module: 'finance', staff: true },
   { label: 'Assets', icon: Building2, to: '/app/assets', module: 'assets', staff: true },
 
@@ -80,6 +86,7 @@ export function mapLink(link) {
   let l = link.replace('/communication', '/comm');
   if (l === '/messages') l = '/comm/messages';
   if (l === '/my/leaves' || l === '/my/payslips') l = '/my/staff';
+  if (l === '/') return '/app';
   return '/app' + l;
 }
 

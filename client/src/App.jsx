@@ -6,10 +6,12 @@ import Layout from './components/Layout';
 import { Login } from './pages/Public';
 import Dashboard from './pages/Dashboard';
 import { StudentList, StudentForm, StudentProfile } from './pages/Students';
-import { Courses, Sections, Subjects, Syllabus, FeeStructure, Timetable, MarkAttendance, AttendanceReports, SmsLog, Exams, MarksEntry, InstructorReports, Promotion, Certificates } from './pages/Academics';
+import { Courses, Sections, Subjects, Syllabus, FeeStructure, Timetable, MarkAttendance, AttendanceReports, SmsLog, MarksEntry, InstructorReports, Promotion, Certificates } from './pages/Academics';
+import { CalendarPage, HomeworkPage, MyHomework, Substitutions, ExamsPage, ReportCards, Grading, MyExams } from './pages/Planner';
+import { StudentImport } from './pages/Import';
 import { SchoolProfilePage, Inquiries, Notices } from './pages/FrontOffice';
 import { LibraryBooks, Circulation, LibraryMembers, LibraryPurchases, LibraryOrders, LibraryMasters, LibrarySettings, Inventory, Transport, Canteen } from './pages/Operations';
-import { CollectFees, FeeInvoices, FeePayments, FeeReports, FinancePage, Assets } from './pages/Finance';
+import { CollectFees, FeeInvoices, FeePayments, FeeReports, FinancePage, Assets, Concessions, LateFeeSettings } from './pages/Finance';
 import { Staff, StaffAttendance, Leaves, Development, Advances, Payroll, HRReports } from './pages/HR';
 import { Messages, QA, Tests, Classrooms, Forum, Remarks } from './pages/Communication';
 import { Users, Permissions, Backups, Settings, Account } from './pages/System';
@@ -64,6 +66,7 @@ export default function App() {
           {/* Students */}
           <Route path="students" element={G('students', <StudentList />)} />
           <Route path="students/new" element={G('students', <StudentForm />, true)} />
+          <Route path="students/import" element={G('students', <StudentImport />, true)} />
           <Route path="students/:id" element={G('students', <StudentProfile />)} />
           <Route path="students/:id/edit" element={G('students', <StudentForm />, true)} />
           {/* Info */}
@@ -77,10 +80,15 @@ export default function App() {
           <Route path="notices" element={G('communication', <Notices />)} />
           {/* Academics */}
           <Route path="timetable" element={G('timetable', <Timetable />)} />
+          <Route path="timetable/substitutions" element={G('timetable', <Substitutions />)} />
+          <Route path="calendar" element={G('calendar', <CalendarPage />)} />
+          <Route path="homework" element={G('homework', <HomeworkPage />)} />
           <Route path="attendance" element={G('attendance', <MarkAttendance />, true)} />
           <Route path="attendance/reports" element={G('attendance', <AttendanceReports />)} />
           <Route path="attendance/sms" element={G('attendance', <SmsLog />)} />
-          <Route path="exams" element={G('exams', <Exams />)} />
+          <Route path="exams" element={G('exams', <ExamsPage />)} />
+          <Route path="exams/report-cards" element={G('exams', <ReportCards />)} />
+          <Route path="exams/grading" element={G('exams', <Grading />)} />
           <Route path="exams/marks" element={G('exams', <MarksEntry />, true)} />
           <Route path="exams/reports" element={G('exams', <InstructorReports />)} />
           <Route path="promotion" element={G('promotion', <Promotion />)} />
@@ -101,6 +109,8 @@ export default function App() {
           <Route path="fees/invoices" element={G('fees', <FeeInvoices />)} />
           <Route path="fees/payments" element={G('fees', <FeePayments />)} />
           <Route path="fees/reports" element={G('fees', <FeeReports />)} />
+          <Route path="fees/concessions" element={G('fees', <Concessions />)} />
+          <Route path="fees/settings" element={G('fees', <LateFeeSettings />)} />
           <Route path="finance" element={G('finance', <FinancePage />)} />
           <Route path="assets" element={G('assets', <Assets />)} />
           {/* HR */}
@@ -128,6 +138,8 @@ export default function App() {
           <Route path="my/profile" element={R(SP, <StudentProfile self />)} />
           <Route path="my/timetable" element={R([...SP, 'teacher'], <MyTimetable />)} />
           <Route path="my/attendance" element={R(SP, <MyAttendance />)} />
+          <Route path="my/homework" element={R(SP, <MyHomework />)} />
+          <Route path="my/exams" element={R(SP, <MyExams />)} />
           <Route path="my/fees" element={R(SP, <MyFees />)} />
           <Route path="my/reports" element={R(SP, <MyReports />)} />
           <Route path="my/library" element={R(SP, <MyLibrary />)} />

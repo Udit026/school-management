@@ -6,9 +6,14 @@ const { perm } = require('./auth');
 const clean = (v) => (v === '' || v === undefined ? null : typeof v === 'string' ? v.trim() : v);
 const int = (v, def, min, max) => { const n = parseInt(v, 10); return Math.min(Math.max(Number.isFinite(n) ? n : def, min), max); };
 
-function buildList(res, q) {
+// scope: extra conditions for the person asking, e.g. ["t.audience IN (?, ?)", 'All', 'Students'] ('?' = next parameter)
+function buildList(res, q, scope) {
   const params = [];
   const where = [];
+  if (scope && scope.length) {
+    const [cond, ...vals] = scope;
+    where.push('(' + cond.replace(/\?/g, () => { params.push(vals.shift()); return '$' + params.length; }) + ')');
+  }
   if (q.q && res.search && res.search.length) {
     params.push(`%${q.q}%`);
     where.push('(' + res.search.map((c) => `CAST(${c} AS TEXT) ILIKE $${params.length}`).join(' OR ') + ')');
@@ -35,7 +40,8 @@ function buildList(res, q) {
 const notAllowed = (resp, what) => resp.status(405).json({ error: `Records here cannot be ${what} directly` });
 
 // res options: table, module, fields, createOnly (fields accepted only when creating), list, search, filters, order, dateCol,
-// beforeSave(data, req, id), afterSave(row, req, mode), beforeDelete(id, req), noCreate / noUpdate / noDelete
+// beforeSave(data, req, id), afterSave(row, req, mode), beforeDelete(id, req), noCreate / noUpdate / noDelete,
+// scope(req) -> null or [condition with ? placeholders, ...values]: limits what this person can list / open
 function crudRouter(res) {
   const r = express.Router();
   const viewMw = res.viewMw || perm(res.module);
@@ -48,7 +54,7 @@ function crudRouter(res) {
 
   r.get('/', viewMw, async (req, resp, next) => {
     try {
-      const { sql, params } = buildList(res, req.query);
+      const { sql, params } = buildList(res, req.query, res.scope ? await res.scope(req) : null);
       const { rows } = await query(sql, params);
       const total = rows.length ? rows[0].__total : 0;
       rows.forEach((x) => delete x.__total);
@@ -58,8 +64,12 @@ function crudRouter(res) {
 
   r.get('/:id', viewMw, async (req, resp, next) => {
     try {
-      const row = await one(`SELECT * FROM (${res.list}) AS t WHERE t.id = $1`, [req.params.id]);
+      const sc = res.scope ? await res.scope(req) : null;
+      const byId = sc && sc.length ? [`(${sc[0]}) AND t.id = ?`, ...sc.slice(1), req.params.id] : ['t.id = ?', req.params.id];
+      const { sql, params } = buildList({ ...res, search: null, filters: null, dateCol: null, baseWhere: null }, { limit: 1 }, byId);
+      const row = await one(sql, params);
       if (!row) return resp.status(404).json({ error: 'Not found' });
+      delete row.__total;
       resp.json(row);
     } catch (e) { next(e); }
   });

@@ -188,7 +188,8 @@ CREATE TABLE periods (
   id SERIAL PRIMARY KEY,
   period_no INT UNIQUE NOT NULL,
   start_time TIME NOT NULL, end_time TIME NOT NULL,
-  label VARCHAR(40)
+  label VARCHAR(40),
+  is_break BOOLEAN NOT NULL DEFAULT FALSE -- lunch / recess: shown in the time table, no subject can be put in it
 );
 
 CREATE TABLE timetable (
@@ -228,7 +229,9 @@ CREATE TABLE exams (
   id SERIAL PRIMARY KEY,
   name VARCHAR(120) NOT NULL,
   course_id INT REFERENCES courses(id) ON DELETE CASCADE,
-  academic_year VARCHAR(12), exam_date DATE
+  academic_year VARCHAR(12), exam_date DATE,
+  results_published BOOLEAN NOT NULL DEFAULT FALSE, -- students / parents see the marks only after this
+  instructions TEXT                                  -- printed on the admit card
 );
 
 CREATE TABLE marks (
@@ -239,6 +242,7 @@ CREATE TABLE marks (
   topic VARCHAR(150),
   max_marks NUMERIC(6,2) DEFAULT 100,
   obtained NUMERIC(6,2) DEFAULT 0,
+  is_absent BOOLEAN NOT NULL DEFAULT FALSE,
   remarks VARCHAR(200),
   UNIQUE (exam_id, student_id, subject_id, topic)
 );
@@ -384,7 +388,10 @@ CREATE TABLE fee_invoices (
   student_id INT REFERENCES students(id) ON DELETE CASCADE,
   fee_type VARCHAR(60) NOT NULL,
   description VARCHAR(200),
-  amount NUMERIC(12,2) NOT NULL,
+  amount NUMERIC(12,2) NOT NULL,              -- payable (after concession)
+  gross_amount NUMERIC(12,2),                 -- before concession
+  concession NUMERIC(12,2) NOT NULL DEFAULT 0,
+  late_fee_paid NUMERIC(12,2) NOT NULL DEFAULT 0,
   paid_amount NUMERIC(12,2) DEFAULT 0,
   due_date DATE,
   academic_year VARCHAR(12),
@@ -647,7 +654,115 @@ CREATE TABLE notices (
   created_at TIMESTAMP DEFAULT NOW()
 );
 
+-- ---------- SCHOOL CALENDAR (holidays & events) ----------
+CREATE TABLE calendar_events (
+  id SERIAL PRIMARY KEY,
+  title VARCHAR(150) NOT NULL,
+  event_type VARCHAR(20) NOT NULL DEFAULT 'Event' CHECK (event_type IN ('Holiday','Event','Exam','Meeting','Other')),
+  start_date DATE NOT NULL,
+  end_date DATE NOT NULL,
+  audience VARCHAR(20) NOT NULL DEFAULT 'All' CHECK (audience IN ('All','Students','Staff')), -- a Holiday for "Students" = staff still work
+  description TEXT,
+  created_by INT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMP DEFAULT NOW(),
+  CHECK (end_date >= start_date)
+);
+
+-- ---------- HOMEWORK / DAILY DIARY ----------
+CREATE TABLE homework (
+  id SERIAL PRIMARY KEY,
+  course_id INT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+  section VARCHAR(30), -- NULL = every section of the class
+  subject_id INT REFERENCES subjects(id) ON DELETE SET NULL,
+  title VARCHAR(200) NOT NULL,
+  description TEXT,
+  attachment_url TEXT,
+  assigned_date DATE NOT NULL DEFAULT CURRENT_DATE,
+  due_date DATE NOT NULL,
+  staff_id INT REFERENCES staff(id) ON DELETE SET NULL,
+  created_by INT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMP DEFAULT NOW(),
+  CHECK (due_date >= assigned_date),
+  CONSTRAINT homework_section_fk FOREIGN KEY (course_id, section) REFERENCES sections (course_id, name) ON UPDATE CASCADE ON DELETE CASCADE
+);
+CREATE TABLE homework_status (
+  homework_id INT NOT NULL REFERENCES homework(id) ON DELETE CASCADE,
+  student_id INT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  status VARCHAR(12) NOT NULL CHECK (status IN ('Done','Not Done','Late','Excused')),
+  remarks VARCHAR(200),
+  checked_by INT REFERENCES users(id) ON DELETE SET NULL,
+  checked_at TIMESTAMP DEFAULT NOW(),
+  PRIMARY KEY (homework_id, student_id)
+);
+
+-- ---------- SUBSTITUTE TEACHERS (time table arrangement for one day) ----------
+CREATE TABLE substitutions (
+  id SERIAL PRIMARY KEY,
+  sub_date DATE NOT NULL,
+  course_id INT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+  section VARCHAR(30),
+  period_no INT NOT NULL,
+  subject_id INT REFERENCES subjects(id) ON DELETE SET NULL,
+  original_staff_id INT REFERENCES staff(id) ON DELETE SET NULL,
+  substitute_staff_id INT NOT NULL REFERENCES staff(id) ON DELETE CASCADE,
+  reason VARCHAR(200),
+  created_by INT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMP DEFAULT NOW(),
+  CONSTRAINT substitutions_section_fk FOREIGN KEY (course_id, section) REFERENCES sections (course_id, name) ON UPDATE CASCADE ON DELETE CASCADE
+);
+CREATE UNIQUE INDEX substitutions_slot_uniq ON substitutions (sub_date, course_id, COALESCE(section, ''), period_no);
+CREATE UNIQUE INDEX substitutions_teacher_uniq ON substitutions (sub_date, substitute_staff_id, period_no);
+
+-- ---------- EXAM DATESHEET & GRADING ----------
+CREATE TABLE exam_schedule (
+  id SERIAL PRIMARY KEY,
+  exam_id INT NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
+  subject_id INT NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+  exam_date DATE NOT NULL,
+  start_time TIME,
+  end_time TIME,
+  room VARCHAR(40),
+  max_marks NUMERIC(6,2) NOT NULL DEFAULT 100 CHECK (max_marks > 0),
+  pass_marks NUMERIC(6,2) CHECK (pass_marks IS NULL OR pass_marks >= 0),
+  UNIQUE (exam_id, subject_id),
+  CHECK (end_time IS NULL OR start_time IS NULL OR end_time > start_time),
+  CHECK (pass_marks IS NULL OR pass_marks <= max_marks)
+);
+-- the school's own grades (the lowest percentage that earns each grade)
+CREATE TABLE grading_scale (
+  id SERIAL PRIMARY KEY,
+  min_percent NUMERIC(5,2) NOT NULL UNIQUE CHECK (min_percent >= 0 AND min_percent <= 100),
+  grade VARCHAR(10) NOT NULL,
+  grade_point NUMERIC(4,2),
+  remark VARCHAR(60)
+);
+
+-- ---------- FEE CONCESSIONS (scholarship, sibling, staff ward ...) ----------
+CREATE TABLE fee_concessions (
+  id SERIAL PRIMARY KEY,
+  student_id INT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  fee_type VARCHAR(60), -- NULL = every fee type
+  category VARCHAR(30) NOT NULL DEFAULT 'Other' CHECK (category IN ('Sibling','Staff Ward','Scholarship','Merit','Financial Aid','Other')),
+  kind VARCHAR(10) NOT NULL CHECK (kind IN ('Percent','Fixed')),
+  value NUMERIC(10,2) NOT NULL CHECK (value > 0),
+  academic_year VARCHAR(12), -- NULL = every year
+  reason TEXT,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_by INT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMP DEFAULT NOW(),
+  CHECK (kind <> 'Percent' OR value <= 100)
+);
+
 CREATE INDEX idx_students_course ON students(course_id, section);
+CREATE INDEX idx_cal_dates ON calendar_events(start_date, end_date);
+CREATE INDEX idx_homework_class ON homework(course_id, due_date);
+CREATE INDEX idx_subs_date ON substitutions(sub_date);
+CREATE INDEX idx_concession_student ON fee_concessions(student_id);
 CREATE INDEX idx_att_date ON attendance(att_date);
 CREATE INDEX idx_pay_date ON fee_payments(payment_date);
 CREATE INDEX idx_inv_student ON fee_invoices(student_id);
+
+-- default grading (CBSE style); every school can change it in Exams → Grading
+INSERT INTO grading_scale (min_percent, grade, grade_point, remark) VALUES
+  (91, 'A1', 10, 'Outstanding'), (81, 'A2', 9, 'Excellent'), (71, 'B1', 8, 'Very Good'), (61, 'B2', 7, 'Good'),
+  (51, 'C1', 6, 'Above Average'), (41, 'C2', 5, 'Average'), (33, 'D', 4, 'Pass'), (0, 'E', 0, 'Needs Improvement');

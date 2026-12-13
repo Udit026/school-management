@@ -8,7 +8,7 @@ const { buildList } = require('../crud');
 const { nextCode, STUDENT_NAME } = require('../resources');
 const {
   studentFull, randomPassword, assertStudentQuota, bad, isISODate, todayISO, assertAcademicYear, currentAcademicYear, nextAdmissionNo,
-  resolveSection, assertSectionCapacity, nextRollNo, assertRollFree,
+  resolveSection, assertSectionCapacity, nextRollNo, assertRollFree, concessionFor, round2,
 } = require('../services');
 
 const r = express.Router();
@@ -88,8 +88,10 @@ async function generateInvoicesForStudent(client, studentId, courseId, academicY
     if (exists.rowCount) continue;
     const label = f.frequency === 'Monthly' ? `${f.fee_type} - ${new Date().toLocaleString('en', { month: 'long', year: 'numeric' })}` : f.fee_type;
     const no = await nextCode('fee_invoices', 'invoice_no', 'INV', 6, client);
-    await client.query('INSERT INTO fee_invoices (invoice_no, student_id, fee_type, description, amount, due_date, academic_year, refundable) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
-      [no, studentId, f.fee_type, label, f.amount, dueISO, academicYear, f.refundable]);
+    const conc = await concessionFor(client, studentId, f.fee_type, academicYear, f.amount);
+    const net = round2(+f.amount - conc);
+    await client.query('INSERT INTO fee_invoices (invoice_no, student_id, fee_type, description, amount, gross_amount, concession, due_date, academic_year, refundable, status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',
+      [no, studentId, f.fee_type, label, net, f.amount, conc, dueISO, academicYear, f.refundable, net > 0 ? 'Unpaid' : 'Paid']);
     created++;
   }
   return created;
@@ -142,6 +144,127 @@ function checkStudentData(d) {
   if (d.prev_percentage != null && !(+d.prev_percentage >= 0 && +d.prev_percentage <= 100)) throw bad('Previous percentage must be between 0 and 100');
   assertAcademicYear(d.academic_year);
 }
+
+
+// A parent can log in while at least one of their children is an active student
+async function syncParentLogins(client, studentId) {
+  await client.query(`UPDATE users u SET is_active = EXISTS (SELECT 1 FROM parent_students p JOIN students x ON x.id=p.student_id WHERE p.parent_user_id=u.id AND x.status='Active')
+    WHERE u.role='parent' AND u.id IN (SELECT parent_user_id FROM parent_students WHERE student_id=$1)`, [studentId]);
+}
+
+/* ======================= BULK IMPORT (Excel / CSV) ======================= */
+// Columns of the import file. Only first_name and class are required.
+const IMPORT_COLUMNS = ['admission_no', 'first_name', 'last_name', 'gender', 'dob', 'class', 'section', 'roll_no', 'admission_date', 'blood_group', 'religion', 'category',
+  'email', 'phone', 'father_name', 'father_phone', 'father_email', 'father_occupation', 'mother_name', 'mother_phone', 'mother_occupation', 'guardian_name', 'guardian_relation', 'guardian_phone',
+  'address_line', 'city', 'state', 'pincode', 'prev_school', 'prev_class', 'prev_percentage', 'prev_board'];
+const MAX_IMPORT = 1000;
+// 2026-04-01, 01-04-2026, 01/04/2026, 1.4.2026 -> 2026-04-01
+function importDate(v, label) {
+  if (v == null || String(v).trim() === '') return null;
+  const t = String(v).trim();
+  let y, m, d;
+  let x = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (x) [, y, m, d] = x;
+  else if ((x = t.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/))) [, d, m, y] = x;
+  else throw bad(`${label} "${t}" is not a date (use DD-MM-YYYY or YYYY-MM-DD)`);
+  const iso = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  const dt = new Date(iso + 'T00:00:00');
+  if (isNaN(dt) || dt.getDate() !== +d || dt.getMonth() + 1 !== +m) throw bad(`${label} "${t}" is not a real date`);
+  return iso;
+}
+const GENDERS = { m: 'M', male: 'M', boy: 'M', f: 'F', female: 'F', girl: 'F', o: 'O', other: 'O' };
+
+r.post('/import', perm('students', true), async (req, res, next) => {
+  const DONE = Symbol('done');
+  try {
+    const rows = Array.isArray(req.body && req.body.rows) ? req.body.rows : [];
+    const dryRun = req.body.dry_run !== false;
+    const createLogins = req.body.create_logins !== false;
+    const generateFees = !!req.body.generate_fees;
+    if (!rows.length) return res.status(400).json({ error: 'The file has no student rows' });
+    if (rows.length > MAX_IMPORT) return res.status(400).json({ error: `At most ${MAX_IMPORT} students can be imported at a time. Split the file.` });
+    const courses = await many('SELECT id, name, code FROM courses');
+    const findCourse = (v) => {
+      const k = String(v || '').trim().toLowerCase();
+      return courses.find((c) => c.name.trim().toLowerCase() === k) || courses.find((c) => c.code && c.code.trim().toLowerCase() === k);
+    };
+    const out = { dry_run: dryRun, total: rows.length, imported: 0, errors: [], students: [] };
+    const seenAdm = new Set();
+    try {
+      await tx(async (c) => {
+        try { await assertStudentQuota(req, rows.length, c); } catch (e) { out.errors.push({ row: null, message: e.message }); throw DONE; }
+        const year = await currentAcademicYear(c);
+        for (let i = 0; i < rows.length; i++) {
+          const raw = rows[i] || {};
+          const row = {};
+          for (const k of IMPORT_COLUMNS) if (raw[k] != null && String(raw[k]).trim() !== '') row[k] = String(raw[k]).replace(/\s+/g, ' ').trim().slice(0, 300);
+          const line = i + 2; // row 1 of the file is the heading
+          const name = [row.first_name, row.last_name].filter(Boolean).join(' ');
+          await c.query('SAVEPOINT import_row');
+          try {
+            if (!row.first_name) throw bad('First name is empty');
+            if (!row.class) throw bad('Class is empty');
+            const course = findCourse(row.class);
+            if (!course) throw bad(`Class "${row.class}" not found. Use the exact class name or code from Courses / Classes.`);
+            const d = {};
+            for (const k of IMPORT_COLUMNS) if (row[k] != null && STUDENT_FIELDS.includes(k)) d[k] = row[k];
+            delete d.dob; delete d.admission_date; delete d.roll_no; delete d.section;
+            d.dob = importDate(row.dob, 'Date of birth');
+            d.admission_date = importDate(row.admission_date, 'Admission date') || todayISO();
+            if (row.gender) { d.gender = GENDERS[row.gender.toLowerCase()]; if (!d.gender) throw bad(`Gender "${row.gender}" - use M / F / O (or Male / Female / Other)`); }
+            if (row.prev_percentage != null) d.prev_percentage = Number(String(row.prev_percentage).replace('%', ''));
+            for (const k of ['email', 'father_email']) if (d[k] && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d[k])) throw bad(`${k === 'email' ? 'Email' : 'Father email'} "${d[k]}" is not valid`);
+            for (const k of ['phone', 'father_phone', 'mother_phone', 'guardian_phone']) if (d[k] && !/^[+\d][\d\s-]{6,17}$/.test(d[k])) throw bad(`${k.replace('_', ' ')} "${d[k]}" is not a phone number`);
+            Object.keys(d).forEach((k) => d[k] == null && delete d[k]);
+            d.course_id = course.id;
+            d.section = await resolveSection(c, course.id, row.section);
+            await assertSectionCapacity(c, course.id, d.section);
+            d.status = 'Active';
+            d.academic_year = year;
+            checkStudentData(d);
+            if (row.admission_no) {
+              const k = row.admission_no.toLowerCase();
+              if (seenAdm.has(k)) throw bad(`Admission number ${row.admission_no} is twice in the file`);
+              if ((await c.query('SELECT 1 FROM students WHERE LOWER(admission_no)=$1', [k])).rowCount) throw bad(`Admission number ${row.admission_no} already exists`);
+              d.admission_no = row.admission_no;
+            } else d.admission_no = await nextAdmissionNo(c);
+            seenAdm.add(d.admission_no.toLowerCase());
+            if (row.roll_no) {
+              if (!/^\d{1,5}$/.test(row.roll_no) || +row.roll_no < 1) throw bad(`Roll number "${row.roll_no}" must be a whole number`);
+              await assertRollFree(c, course.id, d.section, +row.roll_no);
+              d.roll_no = +row.roll_no;
+            } else d.roll_no = await nextRollNo(c, course.id, d.section);
+            const keys = Object.keys(d);
+            const st = (await c.query(`INSERT INTO students (${keys.join(',')}) VALUES (${keys.map((_, j) => '$' + (j + 1)).join(',')}) RETURNING *`, keys.map((k) => d[k]))).rows[0];
+            const item = { row: line, id: st.id, admission_no: st.admission_no, name, class: course.name, section: st.section, roll_no: st.roll_no };
+            if (!dryRun) {
+              if (createLogins) {
+                const cr = await createAccounts(c, st, {});
+                item.student_username = cr.student.username; item.student_password = cr.student.password;
+                if (cr.parent) { item.parent_username = cr.parent.username; item.parent_password = cr.parent.password || '(existing login - sibling)'; }
+              }
+              if (generateFees) item.invoices = await generateInvoicesForStudent(c, st.id, st.course_id, st.academic_year);
+            }
+            await c.query('RELEASE SAVEPOINT import_row');
+            out.students.push(item);
+          } catch (e) {
+            await c.query('ROLLBACK TO SAVEPOINT import_row');
+            if (e.status && e.status < 500) out.errors.push({ row: line, name, message: e.message });
+            else if (e.code === '23505') out.errors.push({ row: line, name, message: 'Duplicate admission number or roll number' });
+            else throw e;
+          }
+        }
+        // nothing is saved on a trial run, or when any row has a problem (all or nothing)
+        if (dryRun || out.errors.length) throw DONE;
+        out.imported = out.students.length;
+      });
+    } catch (e) { if (e !== DONE) throw e; }
+    if (!dryRun && out.errors.length) out.students = [];
+    out.valid = out.errors.length ? out.total - out.errors.filter((x) => x.row).length : out.total;
+    if (!dryRun && out.errors.length) out.error = `${out.errors.length} row(s) have problems, so nothing was imported. Fix them and try again.`;
+    res.status(!dryRun && out.errors.length ? 400 : 200).json(out);
+  } catch (e) { next(e); }
+});
 
 // Registration (admission wizard)
 r.post('/', perm('students', true), async (req, res, next) => {
@@ -218,6 +341,7 @@ r.put('/:id', perm('students', true), async (req, res, next) => {
         for (const sib of b.siblings) if (sib.name) await client.query('INSERT INTO student_siblings (student_id,name,age,class_name,school) VALUES ($1,$2,$3,$4,$5)', [cur.id, sib.name, sib.age || null, sib.class_name || null, sib.school || null]);
       }
       if (s.user_id && data.status && data.status !== cur.status) await client.query('UPDATE users SET is_active=$1 WHERE id=$2', [data.status === 'Active', s.user_id]);
+      if (data.status && data.status !== cur.status) await syncParentLogins(client, cur.id);
       return s;
     });
     res.json(out);
@@ -230,6 +354,7 @@ r.delete('/:id', perm('students', true), async (req, res, next) => {
     const s = await one(`UPDATE students SET status='Inactive' WHERE id=$1 RETURNING *`, [req.params.id]);
     if (!s) return res.status(404).json({ error: 'Student not found' });
     if (s.user_id) await query('UPDATE users SET is_active=FALSE WHERE id=$1', [s.user_id]);
+    await tx((c) => syncParentLogins(c, s.id));
     res.json({ ok: true });
   } catch (e) { next(e); }
 });

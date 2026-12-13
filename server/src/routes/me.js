@@ -1,10 +1,10 @@
 // Self-service portal for students, parents and staff
 const express = require('express');
 const { one, many, query, tx } = require('../db');
-const { resolveStudentId, studentFull, staffForUser, notify, todayISO } = require('../services');
+const { resolveStudentId, studentFull, staffForUser, notify, todayISO, workingDays } = require('../services');
 const { studentAttendance, studentMarksReport } = require('./academics');
 const { receiptData } = require('./finance');
-const { nextCode, LEAVE_TYPES, leaveDays, assertLeaveOk } = require('../resources');
+const { nextCode, LEAVE_TYPES, assertLeaveOk } = require('../resources');
 
 const r = express.Router();
 
@@ -47,7 +47,7 @@ r.get('/timetable', async (req, res, next) => {
     }
     const entries = await many(`SELECT t.*, x.name AS subject_name, st.first_name || ' ' || COALESCE(st.last_name,'') AS teacher_name, c.name AS course_name
       FROM timetable t LEFT JOIN subjects x ON x.id=t.subject_id LEFT JOIN staff st ON st.id=t.staff_id LEFT JOIN courses c ON c.id=t.course_id WHERE ${where} ORDER BY t.day_of_week, t.period_no`, params);
-    res.json({ periods, entries });
+    res.json({ periods, entries, weekly_off: await require('../services').weeklyOff() });
   } catch (e) { next(e); }
 });
 
@@ -55,7 +55,7 @@ r.get('/attendance', needStudent, async (req, res, next) => {
   try { res.json(await studentAttendance(req.studentId, req.query)); } catch (e) { next(e); }
 });
 r.get('/reports', needStudent, async (req, res, next) => {
-  try { res.json(await studentMarksReport(req.studentId)); } catch (e) { next(e); }
+  try { res.json(await studentMarksReport(req.studentId, { publishedOnly: true })); } catch (e) { next(e); }
 });
 r.get('/receipt/:no', needStudent, async (req, res, next) => {
   try {
@@ -144,7 +144,8 @@ r.post('/leaves', async (req, res, next) => {
     if (!leave_type || !start_date || !end_date) return res.status(400).json({ error: 'Leave type and dates are required' });
     if (!LEAVE_TYPES.includes(leave_type)) return res.status(400).json({ error: `Leave type must be one of: ${LEAVE_TYPES.join(', ')}` });
     await assertLeaveOk(st.id, start_date, end_date);
-    const days = leaveDays(start_date, end_date);
+    const days = await workingDays(start_date, end_date);
+    if (!days) return res.status(400).json({ error: 'All the days of this leave are holidays / weekly off' });
     const l = await one('INSERT INTO leaves (staff_id, leave_type, start_date, end_date, days, reason) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *', [st.id, leave_type, start_date, end_date, days, reason || null]);
     const admins = await many(`SELECT id FROM users WHERE role='admin' AND is_active`);
     for (const a of admins) await notify(a.id, 'Leave request', `${st.first_name} ${st.last_name || ''} applied for ${days} day(s) ${leave_type} leave`, '/hr/leaves');

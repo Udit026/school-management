@@ -4,7 +4,7 @@ const { one, many, query, tx } = require('../db');
 const { perm, permAny } = require('../auth');
 const {
   todayISO, notify, bad, assertNotFuture, isISODate, assertAcademicYear, courseOrFail, courseSections, resolveSection,
-  assertSectionCapacity, nextRollNo,
+  assertSectionCapacity, nextRollNo, closedReason, teacherHasClass, teacherHasSubject, gradingScale, gradeOf, getSetting,
 } = require('../services');
 const { STUDENT_NAME } = require('../resources');
 
@@ -93,7 +93,7 @@ r.get('/attendance/sheet', perm('attendance'), async (req, res, next) => {
     const rows = await many(`SELECT s.id AS student_id, s.admission_no, s.roll_no, s.section, ${STUDENT_NAME} AS student_name, s.photo_url, s.father_phone, a.status, a.remarks
       FROM students s LEFT JOIN attendance a ON a.student_id=s.id AND a.att_date=$3 AND COALESCE(a.subject_id,0)=$4
       WHERE s.course_id=$1 AND ($2::text IS NULL OR s.section=$2) AND s.status='Active' ORDER BY s.section NULLS FIRST, s.roll_no, s.id`, [course_id, section, date, subject_id || 0]);
-    res.json({ date, rows, marked: rows.some((x) => x.status) });
+    res.json({ date, rows, marked: rows.some((x) => x.status), closed: await closedReason(date, 'Students'), allowed: await teacherHasClass(req.user, course_id, section) });
   } catch (e) { next(e); }
 });
 
@@ -106,6 +106,15 @@ r.post('/attendance/mark', perm('attendance', true), async (req, res, next) => {
     for (const rec of list) if (!ATT_STATUSES.includes(rec.status)) return res.status(400).json({ error: `Invalid attendance status "${rec.status}"` });
     const subject = subject_id ? await one('SELECT id, course_id FROM subjects WHERE id=$1', [subject_id]) : null;
     if (subject_id && !subject) return res.status(400).json({ error: 'Subject not found' });
+    // no attendance on the weekly off day or a holiday of the school calendar
+    const closed = await closedReason(date, 'Students');
+    if (closed) return res.status(400).json({ error: `School is closed: ${closed}. Attendance cannot be marked.` });
+    // a teacher marks only the classes / sections they teach
+    const classes = await many(`SELECT DISTINCT course_id, section FROM students WHERE id = ANY($1::int[])`, [list.map((x) => +x.student_id)]);
+    for (const k of classes) {
+      if (!(await teacherHasClass(req.user, k.course_id, k.section))) return res.status(403).json({ error: 'You can mark attendance only for the classes you teach' });
+      if (subject && !(await teacherHasSubject(req.user, subject.id, k.section))) return res.status(403).json({ error: 'You can mark subject attendance only for the subjects you teach' });
+    }
     const smsSetting = await one(`SELECT value FROM settings WHERE key='sms_on_attendance'`);
     const smsOn = !smsSetting || smsSetting.value === 'true';
     const school = (await one('SELECT name FROM school_info WHERE id=1')) || { name: req.school.name };
@@ -214,9 +223,10 @@ r.get('/timetable', permAny(['timetable']), async (req, res, next) => {
     }
     if (staff_id) { params.push(staff_id); where.push(`t.staff_id=$${params.length}`); }
     if (subject_id) { params.push(subject_id); where.push(`t.subject_id=$${params.length}`); }
-    if (!where.length) return res.json({ periods, entries: [] });
+    const weekly_off = (await require('../services').weeklyOff());
+    if (!where.length) return res.json({ periods, entries: [], weekly_off });
     const entries = await many(`${TT_SELECT} WHERE ${where.join(' AND ')} ORDER BY t.day_of_week, t.period_no`, params);
-    res.json({ periods, entries });
+    res.json({ periods, entries, weekly_off });
   } catch (e) { next(e); }
 });
 
@@ -228,7 +238,9 @@ r.put('/timetable/cell', perm('timetable', true), async (req, res, next) => {
     if (!(+day_of_week >= 1 && +day_of_week <= 7)) return res.status(400).json({ error: 'Day must be between 1 (Monday) and 7 (Sunday)' });
     const out = await tx(async (c) => {
       const section = await resolveSection(c, course_id, secParam(req.body.section), { newAssignment: false });
-      if (!(await c.query('SELECT 1 FROM periods WHERE period_no=$1', [period_no])).rowCount) throw bad(`Period ${period_no} is not defined. Add it in the period settings first.`);
+      const per = (await c.query('SELECT is_break, label FROM periods WHERE period_no=$1', [period_no])).rows[0];
+      if (!per) throw bad(`Period ${period_no} is not defined. Add it in the period settings first.`);
+      if (per.is_break && subject_id) throw bad(`Period ${period_no}${per.label ? ` (${per.label})` : ''} is a break; no subject can be set in it.`);
       const slot = [course_id, section, day_of_week, period_no];
       if (!subject_id) {
         await c.query('DELETE FROM timetable WHERE course_id=$1 AND section IS NOT DISTINCT FROM $2 AND day_of_week=$3 AND period_no=$4', slot);
@@ -403,15 +415,17 @@ r.get('/exams/marks-sheet', perm('exams'), async (req, res, next) => {
   try {
     const { exam_id, subject_id } = req.query;
     const topic = secParam(req.query.topic) || 'Overall';
+    const section = secParam(req.query.section);
     const exam = await one('SELECT * FROM exams WHERE id=$1', [exam_id]);
     if (!exam) return res.status(404).json({ error: 'Exam not found' });
     const sub = await one('SELECT course_id FROM subjects WHERE id=$1', [subject_id]);
     if (!sub || sub.course_id !== exam.course_id) return res.status(400).json({ error: 'This subject does not belong to the exam\'s class' });
-    const rows = await many(`SELECT s.id AS student_id, s.roll_no, s.section, s.admission_no, ${STUDENT_NAME} AS student_name, m.obtained, m.max_marks, m.remarks
+    const rows = await many(`SELECT s.id AS student_id, s.roll_no, s.section, s.admission_no, ${STUDENT_NAME} AS student_name, m.obtained, m.max_marks, m.is_absent, m.remarks
       FROM students s LEFT JOIN marks m ON m.student_id=s.id AND m.exam_id=$1 AND m.subject_id=$2 AND m.topic=$3
-      WHERE s.course_id=$4 AND ($5::text IS NULL OR s.section=$5) AND s.status='Active' ORDER BY s.section NULLS FIRST, s.roll_no`, [exam_id, subject_id, topic, exam.course_id, secParam(req.query.section)]);
+      WHERE s.course_id=$4 AND ($5::text IS NULL OR s.section=$5) AND s.status='Active' ORDER BY s.section NULLS FIRST, s.roll_no`, [exam_id, subject_id, topic, exam.course_id, section]);
     const topics = await many('SELECT DISTINCT topic FROM marks WHERE exam_id=$1 AND subject_id=$2', [exam_id, subject_id]);
-    res.json({ exam, rows, topics: topics.map((t) => t.topic) });
+    const paper = await one('SELECT * FROM exam_schedule WHERE exam_id=$1 AND subject_id=$2', [exam_id, subject_id]);
+    res.json({ exam, rows, topics: topics.map((t) => t.topic), paper, allowed: await teacherHasSubject(req.user, subject_id, section) });
   } catch (e) { next(e); }
 });
 
@@ -419,58 +433,98 @@ r.post('/exams/marks', perm('exams', true), async (req, res, next) => {
   try {
     const { exam_id, subject_id, records = [] } = req.body || {};
     const topic = secParam(req.body && req.body.topic) || 'Overall';
-    const max = Number(req.body && req.body.max_marks != null ? req.body.max_marks : 100);
-    if (!(max > 0)) return res.status(400).json({ error: 'Max marks must be more than zero' });
     const exam = await one('SELECT * FROM exams WHERE id=$1', [exam_id]);
     if (!exam) return res.status(404).json({ error: 'Exam not found' });
     const sub = await one('SELECT course_id FROM subjects WHERE id=$1', [subject_id]);
     if (!sub || sub.course_id !== exam.course_id) return res.status(400).json({ error: 'This subject does not belong to the exam\'s class' });
+    // the datesheet fixes the maximum marks of the whole paper
+    const paper = await one('SELECT max_marks FROM exam_schedule WHERE exam_id=$1 AND subject_id=$2', [exam_id, subject_id]);
+    const max = topic === 'Overall' && paper ? +paper.max_marks : Number(req.body && req.body.max_marks != null ? req.body.max_marks : 100);
+    if (!(max > 0)) return res.status(400).json({ error: 'Max marks must be more than zero' });
+    const list = records.filter((rec) => rec && (rec.absent || (rec.obtained !== '' && rec.obtained != null)));
+    // a teacher enters marks only for the subjects they teach
+    const secs = await many('SELECT DISTINCT section FROM students WHERE id = ANY($1::int[])', [list.map((x) => +x.student_id)]);
+    for (const k of secs) if (!(await teacherHasSubject(req.user, subject_id, k.section))) return res.status(403).json({ error: 'You can enter marks only for the subjects you teach' });
     let saved = 0;
     await tx(async (c) => {
-      for (const rec of records) {
-        if (rec.obtained === '' || rec.obtained == null) continue;
-        const ob = Number(rec.obtained);
+      for (const rec of list) {
+        const absent = !!rec.absent;
+        const ob = absent ? 0 : Number(rec.obtained);
         if (!isFinite(ob) || ob < 0) throw bad('Marks cannot be negative');
         if (ob > max) throw bad(`Marks cannot exceed ${max}`);
         const st = (await c.query('SELECT course_id, first_name FROM students WHERE id=$1', [rec.student_id])).rows[0];
         if (!st || st.course_id !== exam.course_id) throw bad('A student in the list is not in this exam\'s class');
-        await c.query(`INSERT INTO marks (exam_id, student_id, subject_id, topic, max_marks, obtained, remarks) VALUES ($1,$2,$3,$4,$5,$6,$7)
-          ON CONFLICT (exam_id, student_id, subject_id, topic) DO UPDATE SET obtained=EXCLUDED.obtained, max_marks=EXCLUDED.max_marks, remarks=EXCLUDED.remarks`,
-          [exam_id, rec.student_id, subject_id, topic, max, ob, rec.remarks || null]);
+        await c.query(`INSERT INTO marks (exam_id, student_id, subject_id, topic, max_marks, obtained, is_absent, remarks) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+          ON CONFLICT (exam_id, student_id, subject_id, topic) DO UPDATE SET obtained=EXCLUDED.obtained, max_marks=EXCLUDED.max_marks, is_absent=EXCLUDED.is_absent, remarks=EXCLUDED.remarks`,
+          [exam_id, rec.student_id, subject_id, topic, max, ob, absent, rec.remarks || null]);
         saved++;
       }
     });
-    res.json({ ok: true, saved });
+    res.json({ ok: true, saved, max_marks: max });
   } catch (e) { next(e); }
 });
+
+// Results: students and parents see the marks of an exam only after it is published
+r.put('/exams/:id/publish', perm('exams', true), async (req, res, next) => {
+  try {
+    const publish = req.body && req.body.published !== false;
+    if (req.user.role === 'teacher') return res.status(403).json({ error: 'Only the administrator / exam in-charge can publish results' });
+    const e = await one('UPDATE exams SET results_published=$1 WHERE id=$2 RETURNING *', [publish, req.params.id]);
+    if (!e) return res.status(404).json({ error: 'Exam not found' });
+    if (publish) {
+      await query(`INSERT INTO notifications (user_id, title, message, link)
+        SELECT DISTINCT u, $1, $2, '/my/reports' FROM (
+          SELECT s.user_id AS u FROM students s WHERE s.course_id=$3 AND s.status='Active' AND s.user_id IS NOT NULL
+          UNION SELECT p.parent_user_id FROM parent_students p JOIN students s ON s.id=p.student_id WHERE s.course_id=$3 AND s.status='Active') x`,
+        ['Result published', `${e.name}: the result is out. Open Reports & Marks to see it.`, e.course_id]);
+    }
+    res.json(e);
+  } catch (e) { next(e); }
+});
+
+const passPercent = async () => +(await getSetting('pass_percent', '33'));
+// pass mark of one paper: from the datesheet, otherwise the school's pass percentage
+const paperPass = (max, paper, pct) => (paper && paper.pass_marks != null ? +paper.pass_marks : (+max * pct) / 100);
 
 async function examClassReport(examId, section = null) {
   const exam = await one('SELECT e.*, c.name AS course_name FROM exams e JOIN courses c ON c.id=e.course_id WHERE e.id=$1', [examId]);
   if (!exam) return null;
   exam.section = section;
+  const [scale, pct] = [await gradingScale(), await passPercent()];
   const subjects = await many('SELECT id, name FROM subjects WHERE course_id=$1 ORDER BY id', [exam.course_id]);
+  const papers = await many('SELECT * FROM exam_schedule WHERE exam_id=$1', [examId]);
   const students = await many(`SELECT s.id, s.roll_no, s.admission_no, s.section, ${STUDENT_NAME} AS student_name FROM students s
     WHERE s.course_id=$1 AND ($2::text IS NULL OR s.section=$2) AND s.status='Active' ORDER BY s.section NULLS FIRST, s.roll_no`, [exam.course_id, section]);
   const ids = students.map((s) => s.id);
-  const marks = await many(`SELECT m.student_id, m.subject_id, SUM(m.obtained) AS obtained, SUM(m.max_marks) AS max FROM marks m WHERE m.exam_id=$1 AND m.student_id = ANY($2::int[]) GROUP BY m.student_id, m.subject_id`, [examId, ids]);
+  const marks = await many(`SELECT m.student_id, m.subject_id, SUM(m.obtained) AS obtained, SUM(m.max_marks) AS max, BOOL_AND(m.is_absent) AS absent
+    FROM marks m WHERE m.exam_id=$1 AND m.student_id = ANY($2::int[]) GROUP BY m.student_id, m.subject_id`, [examId, ids]);
   const rows = students.map((s) => {
     const sm = marks.filter((m) => m.student_id === s.id);
-    const bySubject = {}; let ob = 0, mx = 0;
-    sm.forEach((m) => { bySubject[m.subject_id] = m.obtained; ob += +m.obtained; mx += +m.max; });
-    return { ...s, subjects: bySubject, obtained: ob, max: mx, percentage: mx ? +((ob / mx) * 100).toFixed(2) : 0 };
+    const bySubject = {}, absentIn = [], failedIn = []; let ob = 0, mx = 0;
+    sm.forEach((m) => {
+      bySubject[m.subject_id] = m.absent ? 'AB' : m.obtained; ob += +m.obtained; mx += +m.max;
+      const paper = papers.find((p) => p.subject_id === m.subject_id);
+      if (m.absent) absentIn.push(m.subject_id);
+      else if (+m.obtained < paperPass(m.max, paper, pct)) failedIn.push(m.subject_id);
+    });
+    const percentage = mx ? +((ob / mx) * 100).toFixed(2) : 0;
+    const result = !mx ? null : absentIn.length || failedIn.length || percentage < pct ? 'Fail' : 'Pass';
+    return { ...s, subjects: bySubject, obtained: ob, max: mx, percentage, result, failed_subjects: failedIn, absent_subjects: absentIn };
   });
   // competition ranking (equal marks share a rank: 1, 2, 2, 4)
   const ranked = rows.filter((x) => x.max).sort((a, b) => b.percentage - a.percentage);
   ranked.forEach((x, i) => { x.rank = i && ranked[i - 1].percentage === x.percentage ? ranked[i - 1].rank : i + 1; });
-  rows.forEach((x) => { if (!x.max) x.rank = null; x.grade = grade(x.percentage); });
+  rows.forEach((x) => { if (!x.max) x.rank = null; const g = gradeOf(x.percentage, scale); x.grade = x.max ? g.grade : '—'; x.grade_point = x.max ? g.grade_point : null; });
   const subjectStats = subjects.map((s) => {
-    const ms = marks.filter((m) => m.subject_id === s.id);
+    const ms = marks.filter((m) => m.subject_id === s.id && !m.absent);
     const avg = ms.length ? ms.reduce((a, m) => a + (m.obtained / m.max) * 100, 0) / ms.length : 0;
-    return { ...s, average: +avg.toFixed(1), highest: ms.length ? Math.max(...ms.map((m) => +m.obtained)) : 0, count: ms.length };
+    const paper = papers.find((p) => p.subject_id === s.id);
+    return { ...s, average: +avg.toFixed(1), highest: ms.length ? Math.max(...ms.map((m) => +m.obtained)) : 0, count: ms.length,
+      passed: ms.filter((m) => +m.obtained >= paperPass(m.max, paper, pct)).length };
   });
-  return { exam, subjects, rows: rows.sort((a, b) => (a.rank || 1e9) - (b.rank || 1e9)), subjectStats };
+  const summary = { students: rows.length, appeared: rows.filter((x) => x.max).length, passed: rows.filter((x) => x.result === 'Pass').length, failed: rows.filter((x) => x.result === 'Fail').length };
+  return { exam, subjects, rows: rows.sort((a, b) => (a.rank || 1e9) - (b.rank || 1e9)), subjectStats, summary, pass_percent: pct };
 }
-const grade = (p) => (p >= 91 ? 'A1' : p >= 81 ? 'A2' : p >= 71 ? 'B1' : p >= 61 ? 'B2' : p >= 51 ? 'C1' : p >= 41 ? 'C2' : p >= 33 ? 'D' : 'E');
 
 r.get('/exams/report/class/:examId', perm('exams'), async (req, res, next) => {
   try {
@@ -480,15 +534,30 @@ r.get('/exams/report/class/:examId', perm('exams'), async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
-async function studentMarksReport(studentId) {
-  const rows = await many(`SELECT e.id AS exam_id, e.name AS exam_name, e.exam_date, x.name AS subject, m.topic, m.obtained, m.max_marks, m.remarks
-    FROM marks m JOIN exams e ON e.id=m.exam_id JOIN subjects x ON x.id=m.subject_id WHERE m.student_id=$1 ORDER BY e.exam_date DESC NULLS LAST, x.id, m.topic`, [studentId]);
+// all exams of a student; students / parents (publishedOnly) see only published results
+async function studentMarksReport(studentId, { publishedOnly = false } = {}) {
+  const [scale, pct] = [await gradingScale(), await passPercent()];
+  const rows = await many(`SELECT e.id AS exam_id, e.name AS exam_name, e.exam_date, e.academic_year, e.results_published, x.id AS subject_id, x.name AS subject, m.topic, m.obtained, m.max_marks, m.is_absent, m.remarks,
+      p.pass_marks, p.exam_date AS paper_date
+    FROM marks m JOIN exams e ON e.id=m.exam_id JOIN subjects x ON x.id=m.subject_id LEFT JOIN exam_schedule p ON p.exam_id=e.id AND p.subject_id=x.id
+    WHERE m.student_id=$1 AND ($2 = FALSE OR e.results_published) ORDER BY e.exam_date DESC NULLS LAST, e.id DESC, x.id, m.topic`, [studentId, publishedOnly]);
   const exams = {};
   rows.forEach((r) => {
-    exams[r.exam_id] = exams[r.exam_id] || { exam_id: r.exam_id, exam_name: r.exam_name, exam_date: r.exam_date, items: [], obtained: 0, max: 0 };
-    exams[r.exam_id].items.push(r); exams[r.exam_id].obtained += +r.obtained; exams[r.exam_id].max += +r.max_marks;
+    exams[r.exam_id] = exams[r.exam_id] || { exam_id: r.exam_id, exam_name: r.exam_name, exam_date: r.exam_date, academic_year: r.academic_year, published: r.results_published, items: [], obtained: 0, max: 0, failed: 0, absent: 0 };
+    const e = exams[r.exam_id];
+    const g = gradeOf((r.obtained / r.max_marks) * 100, scale);
+    r.grade = r.is_absent ? 'AB' : g.grade;
+    if (r.topic === 'Overall' || !e.items.some((x) => x.subject_id === r.subject_id && x.topic === 'Overall')) {
+      if (r.is_absent) e.absent++;
+      else if (+r.obtained < paperPass(r.max_marks, r, pct)) e.failed++;
+    }
+    e.items.push(r); e.obtained += +r.obtained; e.max += +r.max_marks;
   });
-  return Object.values(exams).map((e) => ({ ...e, percentage: e.max ? +((e.obtained / e.max) * 100).toFixed(2) : 0, grade: grade(e.max ? (e.obtained / e.max) * 100 : 0) }));
+  return Object.values(exams).map((e) => {
+    const percentage = e.max ? +((e.obtained / e.max) * 100).toFixed(2) : 0;
+    const g = gradeOf(percentage, scale);
+    return { ...e, percentage, grade: g.grade, grade_point: g.grade_point, grade_remark: g.remark, result: e.absent || e.failed || percentage < pct ? 'Fail' : 'Pass' };
+  });
 }
 
 r.get('/exams/report/student/:id', perm('exams'), async (req, res, next) => {

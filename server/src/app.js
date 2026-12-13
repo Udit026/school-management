@@ -84,6 +84,7 @@ app.use('/api/students', require('./routes/students').router);
 app.use('/api/system', require('./routes/system'));
 app.use('/api/comm', require('./routes/communication'));
 app.use('/api', require('./routes/academics').router);
+app.use('/api', require('./routes/planner'));
 app.use('/api', require('./routes/operations'));
 app.use('/api', require('./routes/finance').router);
 

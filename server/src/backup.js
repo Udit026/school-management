@@ -23,7 +23,7 @@ async function existingTables() {
 }
 
 async function createBackup(kind = 'manual') {
-  const data = { created_at: new Date().toISOString(), version: 2, school: tenant().code, tables: {} };
+  const data = { created_at: new Date().toISOString(), version: 3, school: tenant().code, tables: {} };
   for (const t of await existingTables()) data.tables[t] = (await pool.query(`SELECT * FROM ${t}`)).rows;
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
   const filename = `backup-${kind}-${stamp}.json.gz`;
@@ -102,8 +102,19 @@ async function restoreBackup(filename) {
       const seq = hasId.rowCount ? await client.query(`SELECT pg_get_serial_sequence($1, 'id') AS s`, [t]) : { rows: [] };
       if (seq.rows[0] && seq.rows[0].s) await client.query(`SELECT setval($1, COALESCE((SELECT MAX(id) FROM ${t}), 0) + 1, false)`, [seq.rows[0].s]);
     }
+    // a backup from an older version: fill in what that version did not have
+    const { setVersion, ensureAdmissionPrefix, addMissingPermissions } = require('./migrate');
+    if (!(data.version >= 3)) {
+      if (!(tables.exams || []).some((e) => 'results_published' in e)) await client.query('UPDATE exams SET results_published = TRUE');
+      await client.query('UPDATE fee_invoices SET gross_amount = amount + concession WHERE gross_amount IS NULL');
+    }
+    if (!(await client.query('SELECT 1 FROM grading_scale LIMIT 1')).rowCount) {
+      await client.query(`INSERT INTO grading_scale (min_percent, grade, grade_point, remark) VALUES
+        (91, 'A1', 10, 'Outstanding'), (81, 'A2', 9, 'Excellent'), (71, 'B1', 8, 'Very Good'), (61, 'B2', 7, 'Good'),
+        (51, 'C1', 6, 'Above Average'), (41, 'C2', 5, 'Average'), (33, 'D', 4, 'Pass'), (0, 'E', 0, 'Needs Improvement')`);
+    }
+    await addMissingPermissions(client);
     // the restored data now has the current structure
-    const { setVersion, ensureAdmissionPrefix } = require('./migrate');
     await setVersion(client);
     await ensureAdmissionPrefix(client, tenant());
     await client.query('COMMIT');

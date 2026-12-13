@@ -136,7 +136,17 @@ export function Settings() {
           { name: 'admission_prefix', label: 'Admission number prefix', placeholder: 'DPS', hint: 'Admission numbers look like PREFIX + year + serial, e.g. DPS2026001' },
           { name: 'auto_backup', label: 'Automatic backup frequency', type: 'select', options: [{ value: 'hourly', label: 'Hourly' }, { value: 'daily', label: 'Daily' }, { value: 'weekly', label: 'Weekly' }, { value: 'off', label: 'Off' }] },
           { name: 'sms_on_attendance', label: 'Parent SMS on attendance', type: 'select', options: [{ value: 'true', label: 'Enabled' }, { value: 'false', label: 'Disabled' }] },
+          { name: 'restrict_teachers', label: 'Teachers work only with their own classes', type: 'select', options: [{ value: 'true', label: 'Yes (recommended)' }, { value: 'false', label: 'No - any teacher can mark any class' }],
+            hint: 'Yes = a teacher marks attendance / enters marks / gives homework only where they are the class teacher, the subject teacher or in the time table. Fill those in first.' },
         ]} />
+        <div className="field mt"><label>Weekly off day(s)</label>
+          <div className="row wrap" style={{ gap: 6 }}>{['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d, i) => {
+            const list = String(data.weekly_off || '').split(',').filter(Boolean).map(Number);
+            const on = list.includes(i + 1);
+            return <button key={d} type="button" className={`chip-btn ${on ? 'active' : ''}`} onClick={() => setData({ ...data, weekly_off: (on ? list.filter((x) => x !== i + 1) : [...list, i + 1]).sort().join(',') })}>{d}</button>;
+          })}</div>
+          <span className="field-hint">The school is closed on these days every week: no attendance, not shown in the time table, not counted in leave / salary days. Holidays go in the School Calendar.</span>
+        </div>
         {can('system', true) && <button className="btn btn-primary mt" onClick={save}><Save size={16} /> Save</button>}
       </div>
     </>
