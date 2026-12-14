@@ -102,7 +102,8 @@ CREATE TABLE subjects (
   name VARCHAR(100) NOT NULL,
   code VARCHAR(30),
   teacher_id INT REFERENCES staff(id) ON DELETE SET NULL,
-  max_marks INT DEFAULT 100
+  max_marks INT DEFAULT 100,
+  periods_per_week INT CHECK (periods_per_week IS NULL OR (periods_per_week >= 0 AND periods_per_week <= 60)) -- for the time table generator
 );
 
 CREATE TABLE syllabus (
@@ -180,6 +181,9 @@ CREATE TABLE inquiries (
   inquiry_type VARCHAR(30) DEFAULT 'Inquiry', -- Inquiry / Counseling / Admission
   message TEXT, status VARCHAR(20) DEFAULT 'New', -- New / In Progress / Closed
   response TEXT, counseling_date DATE,
+  -- filled by the online admission form
+  parent_name VARCHAR(150), dob DATE, gender VARCHAR(1), address TEXT, prev_school VARCHAR(200),
+  source VARCHAR(20) NOT NULL DEFAULT 'Office', -- Office / Online
   created_at TIMESTAMP DEFAULT NOW()
 );
 
@@ -753,7 +757,58 @@ CREATE TABLE fee_concessions (
   CHECK (kind <> 'Percent' OR value <= 100)
 );
 
+-- ---------- LEAVE REQUESTS OF STUDENTS (applied by the parent / student) ----------
+CREATE TABLE student_leaves (
+  id SERIAL PRIMARY KEY,
+  student_id INT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  from_date DATE NOT NULL,
+  to_date DATE NOT NULL,
+  reason TEXT NOT NULL,
+  status VARCHAR(12) NOT NULL DEFAULT 'Pending' CHECK (status IN ('Pending','Approved','Rejected','Cancelled')),
+  remarks VARCHAR(300),
+  applied_by INT REFERENCES users(id) ON DELETE SET NULL,
+  decided_by INT REFERENCES users(id) ON DELETE SET NULL,
+  decided_at TIMESTAMP,
+  created_at TIMESTAMP DEFAULT NOW(),
+  CHECK (to_date >= from_date)
+);
+
+-- ---------- DOCUMENT REQUESTS (TC, bonafide ... asked for by the parent / student) ----------
+CREATE TABLE document_requests (
+  id SERIAL PRIMARY KEY,
+  student_id INT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  doc_type VARCHAR(60) NOT NULL,
+  purpose TEXT,
+  status VARCHAR(12) NOT NULL DEFAULT 'Pending' CHECK (status IN ('Pending','Ready','Issued','Rejected','Cancelled')),
+  remarks VARCHAR(300),
+  requested_by INT REFERENCES users(id) ON DELETE SET NULL,
+  handled_by INT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMP DEFAULT NOW(),
+  updated_at TIMESTAMP DEFAULT NOW()
+);
+
+-- ---------- AUDIT LOG (who changed what; no foreign keys, so it survives deletions and restores) ----------
+CREATE TABLE audit_log (
+  id BIGSERIAL PRIMARY KEY,
+  at TIMESTAMP NOT NULL DEFAULT NOW(),
+  user_id INT,
+  user_name VARCHAR(150),
+  role VARCHAR(20),
+  method VARCHAR(8) NOT NULL,
+  path VARCHAR(300) NOT NULL,
+  action VARCHAR(150) NOT NULL,
+  entity VARCHAR(60),
+  entity_id VARCHAR(40),
+  status INT,
+  ip VARCHAR(60),
+  details JSONB
+);
+
 CREATE INDEX idx_students_course ON students(course_id, section);
+CREATE INDEX idx_student_leaves ON student_leaves(student_id, from_date);
+CREATE INDEX idx_doc_requests ON document_requests(status, created_at);
+CREATE INDEX idx_audit_at ON audit_log(at);
+CREATE INDEX idx_audit_entity ON audit_log(entity, entity_id);
 CREATE INDEX idx_cal_dates ON calendar_events(start_date, end_date);
 CREATE INDEX idx_homework_class ON homework(course_id, due_date);
 CREATE INDEX idx_subs_date ON substitutions(sub_date);

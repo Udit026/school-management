@@ -23,7 +23,7 @@ async function existingTables() {
 }
 
 async function createBackup(kind = 'manual') {
-  const data = { created_at: new Date().toISOString(), version: 3, school: tenant().code, tables: {} };
+  const data = { created_at: new Date().toISOString(), version: 4, school: tenant().code, tables: {} };
   for (const t of await existingTables()) data.tables[t] = (await pool.query(`SELECT * FROM ${t}`)).rows;
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
   const filename = `backup-${kind}-${stamp}.json.gz`;
@@ -64,7 +64,8 @@ async function restoreBackup(filename) {
   if (!buf) throw Object.assign(new Error('Backup file not found'), { status: 404 });
   const data = JSON.parse(zlib.gunzipSync(buf).toString());
   if (!data || !data.tables || !data.tables.users) throw Object.assign(new Error('This file is not a valid school backup'), { status: 400 });
-  const order = tableOrder().filter((t) => t !== 'backups');
+  // the backup list and the audit log are not replaced by a restore (the history of changes is kept)
+  const order = tableOrder().filter((t) => t !== 'backups' && t !== 'audit_log');
   const tables = { ...data.tables };
   if (!tables.sections) tables.sections = deriveSections(tables);
   const secName = new Map(tables.sections.map((s) => [s.course_id + '|' + String(s.name).toLowerCase(), s.name]));
@@ -155,7 +156,8 @@ async function runScheduledBackups() {
 }
 
 function startScheduler() {
-  const tick = () => runScheduledBackups().catch((e) => console.error('[backup] failed:', e.message));
+  const tick = () => runScheduledBackups().catch((e) => console.error('[backup] failed:', e.message))
+    .then(() => require('./automation').runAutomation()).catch((e) => console.error('[automation] failed:', e.message));
   setTimeout(tick, 15000);
   setInterval(tick, 3600 * 1000);
 }

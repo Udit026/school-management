@@ -175,6 +175,71 @@ r.post('/substitutions', perm('timetable', true), async (req, res, next) => {
     res.status(out.cleared ? 200 : 201).json(out.row || out);
   } catch (e) { next(e); }
 });
+// Arrange substitutes on their own: every period of the away teachers (or only of `staffIds`) on that date that has
+// no substitute yet gets a free teacher. Teachers who already teach that class are preferred, then whoever has the
+// fewest periods that day. Periods for which nobody is free are returned as `unfilled`.
+async function autoArrange(date, { staffIds = null, extraIds = [], userId = null, reason = 'Arranged automatically' } = {}) {
+  const out = { date, arranged: [], unfilled: [] };
+  if (!isISODate(date) || date < todayISO()) return out;
+  if (await closedReason(date, 'Students')) return out;
+  const dow = isoDow(date);
+  const away = (await awayTeachers(date, extraIds)).map((t) => t.id);
+  const target = staffIds ? staffIds.map(Number).filter((id) => away.includes(id)) : away;
+  if (!target.length) return out;
+  const slots = await many(`SELECT t.*, c.name AS course_name FROM timetable t JOIN courses c ON c.id=t.course_id
+    WHERE t.day_of_week=$1 AND t.staff_id = ANY($2::int[]) AND NOT EXISTS (SELECT 1 FROM substitutions z WHERE z.sub_date=$3 AND z.course_id=t.course_id
+      AND z.section IS NOT DISTINCT FROM t.section AND z.period_no=t.period_no) ORDER BY t.period_no, c.sort_order`, [dow, target, date]);
+  if (!slots.length) return out;
+  const teachers = await many(`SELECT st.id, st.first_name, st.user_id,
+      ((SELECT COUNT(*) FROM timetable t WHERE t.staff_id=st.id AND t.day_of_week=$1) + (SELECT COUNT(*) FROM substitutions z WHERE z.substitute_staff_id=st.id AND z.sub_date=$2))::int AS load
+    FROM staff st JOIN users u ON u.id=st.user_id WHERE u.role='teacher' AND u.is_active AND st.status='Active' AND NOT (st.id = ANY($3::int[]))`, [dow, date, away]);
+  const busy = new Set((await many(`SELECT staff_id, period_no FROM timetable WHERE day_of_week=$1 AND staff_id IS NOT NULL
+    UNION SELECT substitute_staff_id, period_no FROM substitutions WHERE sub_date=$2`, [dow, date])).map((b) => b.staff_id + ':' + b.period_no));
+  const knows = new Set((await many('SELECT DISTINCT teacher_id, course_id FROM subjects WHERE teacher_id IS NOT NULL')).map((x) => x.teacher_id + ':' + x.course_id));
+  for (const slot of slots) {
+    const free = teachers.filter((t) => !busy.has(t.id + ':' + slot.period_no))
+      .sort((a, b) => (knows.has(b.id + ':' + slot.course_id) - knows.has(a.id + ':' + slot.course_id)) || a.load - b.load || a.first_name.localeCompare(b.first_name));
+    const label = classLabel(slot.course_name, slot.section);
+    if (!free.length) { out.unfilled.push({ class_label: label, period_no: slot.period_no }); continue; }
+    const pick = free[0];
+    try {
+      await query(`INSERT INTO substitutions (sub_date, course_id, section, period_no, subject_id, original_staff_id, substitute_staff_id, reason, created_by)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, [date, slot.course_id, slot.section, slot.period_no, slot.subject_id, slot.staff_id, pick.id, reason, userId]);
+    } catch (e) { if (e.code === '23505') { out.unfilled.push({ class_label: label, period_no: slot.period_no }); continue; } throw e; }
+    busy.add(pick.id + ':' + slot.period_no);
+    pick.load++;
+    out.arranged.push({ class_label: label, period_no: slot.period_no, substitute: pick.first_name });
+    if (pick.user_id) await notify(pick.user_id, 'Substitution', `${date}: Period ${slot.period_no} in ${label} (in place of a colleague).`, '/app');
+  }
+  return out;
+}
+// substitutes for every working day of an approved leave (from today on, at most 31 days ahead)
+async function arrangeForLeave(leave, userId) {
+  const res = { arranged: 0, unfilled: [] };
+  const today = todayISO();
+  let d = String(leave.start_date) < today ? today : String(leave.start_date);
+  const last = String(leave.end_date);
+  for (let i = 0; d <= last && i < 31; i++) {
+    const r = await autoArrange(d, { staffIds: [leave.staff_id], userId, reason: `${leave.leave_type} leave` });
+    res.arranged += r.arranged.length;
+    res.unfilled.push(...r.unfilled.map((x) => ({ ...x, date: d })));
+    const nd = new Date(d + 'T00:00:00'); nd.setDate(nd.getDate() + 1);
+    d = `${nd.getFullYear()}-${String(nd.getMonth() + 1).padStart(2, '0')}-${String(nd.getDate()).padStart(2, '0')}`;
+  }
+  return res;
+}
+r.post('/substitutions/auto', perm('timetable', true), async (req, res, next) => {
+  try {
+    const date = req.body && req.body.date;
+    if (!isISODate(date)) return res.status(400).json({ error: 'Date is not valid' });
+    if (date < todayISO()) return res.status(400).json({ error: 'A substitution cannot be arranged for a past date' });
+    const closed = await closedReason(date, 'Students');
+    if (closed) return res.status(400).json({ error: `School is closed: ${closed}` });
+    const extra = (Array.isArray(req.body.staff_ids) ? req.body.staff_ids : String(req.body.staff_ids || '').split(',')).map((x) => parseInt(x, 10)).filter(Boolean);
+    res.json(await autoArrange(date, { userId: req.user.id, extraIds: extra }));
+  } catch (e) { next(e); }
+});
+
 r.delete('/substitutions/:id', perm('timetable', true), async (req, res, next) => {
   try {
     const z = await one('DELETE FROM substitutions WHERE id=$1 RETURNING *', [req.params.id]);
@@ -365,3 +430,5 @@ r.get('/my-exams/:id/report-card', async (req, res, next) => {
 });
 
 module.exports = r;
+module.exports.autoArrange = autoArrange;
+module.exports.arrangeForLeave = arrangeForLeave;

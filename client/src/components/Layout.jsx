@@ -3,7 +3,7 @@ import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   GraduationCap, LayoutDashboard, Users, BookOpen, CalendarDays, CalendarCheck, ClipboardList, ArrowRightLeft, Award, Mail, Library, Package, Bus,
   UtensilsCrossed, Wallet, Landmark, Building2, Briefcase, MessagesSquare, ShieldCheck, LogOut, Bell, Moon, Sun, Menu, ChevronRight, User, IdCard,
-  Receipt, ShoppingCart, BarChart3, Ticket, Search, KeyRound, NotebookPen, CalendarRange, FileText,
+  Receipt, ShoppingCart, BarChart3, Ticket, Search, KeyRound, NotebookPen, CalendarRange, FileText, CalendarX,
 } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { useSchool } from '../lib/school';
@@ -26,6 +26,8 @@ const NAV = [
   { label: 'Transport Pass', icon: Bus, to: '/app/my/transport', roles: ['student', 'parent'] },
   { label: 'Certificates', icon: Award, to: '/app/my/certificates', roles: ['student', 'parent'] },
   { label: 'Canteen Coupons', icon: Ticket, to: '/app/my/coupons', roles: ['student', 'parent'] },
+  { label: 'Leave Request', icon: CalendarX, to: '/app/my/leave', roles: ['student', 'parent'] },
+  { label: 'TC / Documents', icon: FileText, to: '/app/my/requests', roles: ['student', 'parent'] },
   { section: 'My Work', roles: ['teacher', 'accountant', 'librarian'] },
   { label: 'My Time Table', icon: CalendarDays, to: '/app/my/timetable', roles: ['teacher'] },
   { label: 'Leaves & Payslips', icon: Briefcase, to: '/app/my/staff', roles: ['teacher', 'accountant', 'librarian'] },
@@ -40,11 +42,12 @@ const NAV = [
   { label: 'School Calendar', icon: CalendarRange, to: '/app/calendar', module: 'calendar', staff: true },
   { label: 'Homework', icon: NotebookPen, to: '/app/homework', module: 'homework', staff: true },
   { label: 'Attendance', icon: CalendarCheck, module: 'attendance', staff: true, children: [
-    { label: 'Mark Attendance', to: '/app/attendance', end: true }, { label: 'Reports', to: '/app/attendance/reports' }, { label: 'Parent SMS Log', to: '/app/attendance/sms' }] },
+    { label: 'Mark Attendance', to: '/app/attendance', end: true }, { label: 'Leave Requests', to: '/app/attendance/leaves' }, { label: 'Reports', to: '/app/attendance/reports' }, { label: 'Parent SMS Log', to: '/app/attendance/sms' }] },
   { label: 'Exams & Reports', icon: ClipboardList, module: 'exams', staff: true, children: [
     { label: 'Exams & Datesheet', to: '/app/exams', end: true }, { label: 'Marks Entry', to: '/app/exams/marks' }, { label: 'Report Cards', to: '/app/exams/report-cards' }, { label: 'Instructor Reports', to: '/app/exams/reports' }, { label: 'Grading', to: '/app/exams/grading' }] },
   { label: 'Transfer / Promotion', icon: ArrowRightLeft, to: '/app/promotion', module: 'promotion', staff: true },
-  { label: 'Certificates', icon: Award, to: '/app/certificates', module: 'certificates', staff: true },
+  { label: 'Certificates', icon: Award, module: 'certificates', staff: true, children: [
+    { label: 'Certificates', to: '/app/certificates', end: true }, { label: 'Document Requests', to: '/app/certificates/requests' }] },
 
   { section: 'Front Office', staff: true },
   { label: 'Institute Profile', icon: Building2, to: '/app/school-profile', module: 'info', staff: true, edit: true },
@@ -76,7 +79,7 @@ const NAV = [
 
   { section: 'System', staff: true },
   { label: 'System Management', icon: ShieldCheck, module: 'system', staff: true, children: [
-    { label: 'Users & Roles', to: '/app/system/users' }, { label: 'Permissions', to: '/app/system/permissions' }, { label: 'Backups', to: '/app/system/backups' }, { label: 'Settings', to: '/app/system/settings' }] },
+    { label: 'Users & Roles', to: '/app/system/users' }, { label: 'Permissions', to: '/app/system/permissions' }, { label: 'Backups', to: '/app/system/backups' }, { label: 'Settings', to: '/app/system/settings' }, { label: 'Audit Log', to: '/app/system/audit', admin: true }] },
 ];
 
 const STAFF = ['admin', 'teacher', 'accountant', 'librarian'];
@@ -87,12 +90,13 @@ export function mapLink(link) {
   if (l === '/messages') l = '/comm/messages';
   if (l === '/my/leaves' || l === '/my/payslips') l = '/my/staff';
   if (l === '/') return '/app';
+  if (l === '/app' || l.startsWith('/app/')) return l;
   return '/app' + l;
 }
 
-function NavGroup({ item, can }) {
+function NavGroup({ item, can, role }) {
   const loc = useLocation();
-  const kids = item.children.filter((c) => !c.edit || can(item.module, true));
+  const kids = item.children.filter((c) => (!c.edit || can(item.module, true)) && (!c.admin || role === 'admin'));
   const activeKid = kids.some((c) => loc.pathname.startsWith(c.to));
   const [open, setOpen] = useState(activeKid);
   useEffect(() => { if (activeKid) setOpen(true); }, [activeKid]);
@@ -146,7 +150,7 @@ export default function Layout() {
     }
   };
 
-  const allLinks = items.flatMap((n) => (n.children ? n.children.map((c) => ({ ...c, label: `${n.label} › ${c.label}` })) : n.to ? [n] : []));
+  const allLinks = items.flatMap((n) => (n.children ? n.children.filter((c) => (!c.admin || user.role === 'admin') && (!c.edit || can(n.module, true))).map((c) => ({ ...c, label: `${n.label} › ${c.label}` })) : n.to ? [n] : []));
   const jumpResults = jump ? allLinks.filter((l) => l.label.toLowerCase().includes(jump.toLowerCase())).slice(0, 8) : [];
 
   const roleLabel = { admin: 'Administrator', teacher: 'Teacher', accountant: 'Accounts', librarian: 'Library Admin', student: 'Student', parent: 'Parent' }[user.role];
@@ -160,7 +164,7 @@ export default function Layout() {
         </div>
         <nav className="nav">
           {items.map((n, i) => n.section ? <div key={i} className="nav-section">{n.section}</div>
-            : n.children ? <NavGroup key={n.label} item={n} can={can} />
+            : n.children ? <NavGroup key={n.label} item={n} can={can} role={user.role} />
               : <NavLink key={n.to + n.label} to={n.to} end={n.end} className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}><n.icon size={18} /> {n.label}</NavLink>)}
         </nav>
         <div className="sidebar-foot">

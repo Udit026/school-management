@@ -9,7 +9,8 @@ import { DataTable } from '../lib/DataTable';
 import { LookupSelect, SectionSelect } from '../lib/Form';
 import { Badge, Empty, Loading, Modal, PageHeader, Pills, Tabs, toast, useFetch, useLookup, Stat, confirmDialog, Avatar, Progress, clearLookupCache } from '../lib/ui';
 import { CertificateDoc } from '../components/Printables';
-import { CalendarCheck, Users, TriangleAlert } from 'lucide-react';
+import { CalendarCheck, Users, TriangleAlert, Wand2 } from 'lucide-react';
+import { TimetableGenerator } from './Automation';
 
 const tip = { contentStyle: { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, fontSize: 12.5 } };
 
@@ -78,8 +79,9 @@ export function Sections() {
 export const Subjects = () => (
   <CrudPage heading="Subjects" subtitle="Subjects per class with the concerned teacher." resource="subjects" module="info" title="Subject"
     filters={[{ name: 'course_id', label: 'Class', type: 'lookup', lookup: 'courses' }, { name: 'teacher_id', label: 'Teacher', type: 'lookup', lookup: 'teachers' }]}
-    columns={[{ label: 'Subject', key: 'name', render: (r) => <b>{r.name}</b> }, { label: 'Code', key: 'code' }, { label: 'Class', key: 'course_name' }, { label: 'Teacher', key: 'teacher_name' }, { label: 'Max Marks', key: 'max_marks', num: true }]}
-    fields={[{ name: 'course_id', label: 'Class', type: 'lookup', lookup: 'courses', required: true }, { name: 'name', label: 'Subject name', required: true }, { name: 'code', label: 'Code' }, { name: 'teacher_id', label: 'Teacher', type: 'lookup', lookup: 'teachers' }, { name: 'max_marks', label: 'Max marks', type: 'number' }]} />
+    columns={[{ label: 'Subject', key: 'name', render: (r) => <b>{r.name}</b> }, { label: 'Code', key: 'code' }, { label: 'Class', key: 'course_name' }, { label: 'Teacher', key: 'teacher_name' }, { label: 'Max Marks', key: 'max_marks', num: true }, { label: 'Periods / week', key: 'periods_per_week', num: true, render: (r) => r.periods_per_week ?? <span className="faint">auto</span> }]}
+    fields={[{ name: 'course_id', label: 'Class', type: 'lookup', lookup: 'courses', required: true }, { name: 'name', label: 'Subject name', required: true }, { name: 'code', label: 'Code' }, { name: 'teacher_id', label: 'Teacher', type: 'lookup', lookup: 'teachers' }, { name: 'max_marks', label: 'Max marks', type: 'number' },
+      { name: 'periods_per_week', label: 'Periods per week', type: 'number', min: 0, max: 60, hint: 'For "Make automatically" in Time Table. Blank = an equal share of the week.' }]} />
 );
 
 export const Syllabus = () => (
@@ -153,6 +155,7 @@ export function Timetable() {
   const { data, loading, reload } = useFetch(ready ? '/timetable' : null, params);
   const [edit, setEdit] = useState(null);
   const [showPeriods, setShowPeriods] = useState(false);
+  const [showGen, setShowGen] = useState(false);
   const subjects = useLookup('subjects', { course_id: course });
   const teachers = useLookup('teachers');
   const title = mode === 'class' ? classLabel(courseRow?.label, section) : mode === 'teacher' ? teachers.find((t) => String(t.id) === String(staff))?.label : '';
@@ -163,6 +166,7 @@ export function Timetable() {
     <>
       <PageHeader title="Time Table" subtitle="Period-wise time table by class & section, teacher or subject. Teacher and room double-booking is blocked.">
         {editable && <button className="btn" onClick={() => setShowPeriods(true)}><ListOrdered size={16} /> Periods & timings</button>}
+        {editable && <button className="btn" onClick={() => setShowGen(true)}><Wand2 size={16} /> Make automatically</button>}
         <button className="btn" onClick={() => window.print()}><Printer size={16} /> Print</button>
       </PageHeader>
       <div className="card card-pad mb no-print">
@@ -190,6 +194,7 @@ export function Timetable() {
           <div className="field"><label>Room</label><input className="input" value={edit.room} onChange={(e) => setEdit({ ...edit, room: e.target.value })} /></div>
         </div>}
       </Modal>
+      <TimetableGenerator open={showGen} onClose={() => setShowGen(false)} onSaved={() => { if (ready) reload(); }} />
       <Modal open={showPeriods} onClose={() => { setShowPeriods(false); reload(); }} title="Periods & timings" size="lg">
         <div className="notice info mb small" style={{ display: 'block' }}>
           Add the school day's periods once (number, start and end time). They are the columns of every class's time table. Mark lunch / recess as a break.
@@ -220,10 +225,11 @@ export function MarkAttendance() {
   useEffect(() => {
     if (!course) { setRows(null); return; }
     setRows(null);
-    api.get('/attendance/sheet', { course_id: course, section, date, subject_id: subject }).then((d) => { setInfo({ closed: d.closed, allowed: d.allowed }); setRows(d.rows.map((r) => ({ ...r, status: r.status || '' }))); }).catch(toast.error);
+    api.get('/attendance/sheet', { course_id: course, section, date, subject_id: subject }).then((d) => { setInfo({ closed: d.closed, allowed: d.allowed }); setRows(d.rows.map((r) => ({ ...r, status: r.status || (r.leave_reason ? 'Leave' : ''), remarks: r.remarks ?? (r.leave_reason && !r.status ? 'Leave: ' + r.leave_reason : r.remarks) }))); }).catch(toast.error);
   }, [course, section, date, subject]);
   const blocked = !!info.closed || info.allowed === false;
-  const setAll = (st) => setRows(rows.map((r) => ({ ...r, status: st })));
+  // students with an approved leave stay on "Leave" when everyone is marked at once
+  const setAll = (st) => setRows(rows.map((r) => ({ ...r, status: r.leave_reason ? 'Leave' : st })));
   const save = async () => {
     const missing = rows.filter((r) => !r.status).length;
     if (missing === rows.length) return toast.error('Mark at least one student');
@@ -261,7 +267,7 @@ export function MarkAttendance() {
           {!rows.length ? <Empty text="No active students in this class / section" /> : (
             <table className="table"><thead><tr>{showSection && <th>Section</th>}<th>Roll</th><th>Student</th><th>Status</th><th className="hide-sm">Remarks</th></tr></thead>
               <tbody>{rows.map((r, i) => (
-                <tr key={r.student_id}>{showSection && <td><Badge color="purple" plain>{r.section || '—'}</Badge></td>}<td>{r.roll_no}</td><td><div className="row"><Avatar name={r.student_name} src={r.photo_url} size="sm" /><div><div className="bold">{r.student_name}</div><div className="tiny faint">{r.admission_no}</div></div></div></td>
+                <tr key={r.student_id}>{showSection && <td><Badge color="purple" plain>{r.section || '—'}</Badge></td>}<td>{r.roll_no}</td><td><div className="row"><Avatar name={r.student_name} src={r.photo_url} size="sm" /><div><div className="bold">{r.student_name}{r.leave_reason && <> <Badge color="orange" plain>On leave</Badge></>}</div><div className="tiny faint">{r.admission_no}</div></div></div></td>
                   <td><div className="seg">{['Present', 'Absent', 'Late', 'Leave'].map((s) => <button key={s} className={r.status === s ? 'on-' + s : ''} onClick={() => { const x = [...rows]; x[i] = { ...r, status: s }; setRows(x); }}>{s[0]}<span className="hide-sm">{s.slice(1)}</span></button>)}</div></td>
                   <td className="hide-sm"><input className="input input-sm" value={r.remarks || ''} onChange={(e) => { const x = [...rows]; x[i] = { ...r, remarks: e.target.value }; setRows(x); }} /></td></tr>
               ))}</tbody></table>

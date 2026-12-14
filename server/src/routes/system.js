@@ -29,9 +29,23 @@ const SETTINGS = {
   late_fee_amount: (v) => String(money(v, 'Late fee amount')),
   late_fee_grace_days: (v) => { const n = Number(v || 0); if (!(Number.isInteger(n) && n >= 0 && n <= 90)) throw bad('Grace days must be a whole number from 0 to 90'); return String(n); },
   late_fee_max: (v) => String(money(v, 'Maximum late fee')),
+  // automation (all off until the school switches them on)
+  auto_invoices: (v) => String(v === true || v === 'true'),
+  auto_invoice_day: (v) => dayOfMonth(v, 'Invoice day'),
+  auto_invoice_due_days: (v) => { const n = Number(v); if (!(Number.isInteger(n) && n >= 0 && n <= 60)) throw bad('Due after (days) must be a whole number from 0 to 60'); return String(n); },
+  auto_payroll: (v) => String(v === true || v === 'true'),
+  auto_payroll_day: (v) => dayOfMonth(v, 'Payroll day'),
+  auto_substitute: (v) => String(v === true || v === 'true'),
+  daily_summary: (v) => String(v === true || v === 'true'),
+  daily_summary_hour: (v) => { const n = Number(v); if (!(Number.isInteger(n) && n >= 12 && n <= 22)) throw bad('Summary time must be a whole hour from 12 to 22'); return String(n); },
+  online_admission: (v) => String(v === true || v === 'true'),
 };
+function dayOfMonth(v, label) { const n = Number(v); if (!(Number.isInteger(n) && n >= 1 && n <= 28)) throw bad(`${label} must be a date from 1 to 28`); return String(n); }
 // values shown when a school has not saved a setting yet
-const SETTING_DEFAULTS = { weekly_off: '7', restrict_teachers: 'true', pass_percent: '33', report_show_rank: 'true', late_fee_enabled: 'false', late_fee_mode: 'Fixed', late_fee_amount: '0', late_fee_grace_days: '0', late_fee_max: '0', sms_on_attendance: 'true', auto_backup: 'daily' };
+const SETTING_DEFAULTS = { weekly_off: '7', restrict_teachers: 'true', pass_percent: '33', report_show_rank: 'true', late_fee_enabled: 'false', late_fee_mode: 'Fixed', late_fee_amount: '0', late_fee_grace_days: '0', late_fee_max: '0', sms_on_attendance: 'true', auto_backup: 'daily',
+  auto_invoices: 'false', auto_invoice_day: '1', auto_invoice_due_days: '10', auto_payroll: 'false', auto_payroll_day: '1', auto_substitute: 'false', daily_summary: 'false', daily_summary_hour: '18', online_admission: 'false' };
+// when the automatic jobs last ran (written by automation.js, shown in Settings)
+const AUTOMATION_MARKERS = ['auto_invoice_last', 'auto_payroll_last', 'daily_summary_last'];
 async function linkedChildrenOk(ids) {
   if (!ids.length) return;
   const n = (await one('SELECT COUNT(*)::int AS n FROM students WHERE id = ANY($1::int[])', [ids.map(Number)])).n;
@@ -152,7 +166,11 @@ r.put('/permissions', edit, adminOnly, async (req, res, next) => {
 });
 
 r.get('/settings', view, async (req, res, next) => {
-  try { const rows = await many('SELECT * FROM settings'); res.json({ ...SETTING_DEFAULTS, ...Object.fromEntries(rows.filter((x) => x.key in SETTINGS).map((x) => [x.key, x.value])) }); } catch (e) { next(e); }
+  try {
+    const rows = await many('SELECT * FROM settings');
+    res.json({ ...SETTING_DEFAULTS, ...Object.fromEntries(rows.filter((x) => x.key in SETTINGS).map((x) => [x.key, x.value])),
+      automation_status: Object.fromEntries(rows.filter((x) => AUTOMATION_MARKERS.includes(x.key)).map((x) => [x.key, x.value])) });
+  } catch (e) { next(e); }
 });
 r.put('/settings', edit, async (req, res, next) => {
   try {
@@ -197,6 +215,31 @@ r.delete('/backups/:id', edit, adminOnly, async (req, res, next) => {
     const b = await one('DELETE FROM backups WHERE id=$1 RETURNING *', [req.params.id]);
     if (b) { try { await storage.remove([backupKey(b.filename)]); } catch (e) { console.error('[backup] could not delete file:', e.message); } }
     res.json({ ok: true });
+  } catch (e) { next(e); }
+});
+
+// run the automatic jobs of this school now (they still run only once per month / day, and only those switched on)
+r.post('/automation/run', edit, adminOnly, async (req, res, next) => {
+  try { res.json(await require('../automation').tickSchool()); } catch (e) { next(e); }
+});
+
+// Audit log: who changed what (administrators only)
+r.get('/audit', view, adminOnly, async (req, res, next) => {
+  try {
+    const params = []; const where = [];
+    const add = (cond, v) => { params.push(v); where.push(cond.replace('?', '$' + params.length)); };
+    if (req.query.from) add('at >= ?::date', req.query.from);
+    if (req.query.to) add('at < (?::date + 1)', req.query.to);
+    if (req.query.user_id) add('user_id = ?', +req.query.user_id);
+    if (req.query.entity) add('entity = ?', req.query.entity);
+    if (req.query.entity_id) add('entity_id = ?', String(req.query.entity_id));
+    if (req.query.q) add(`(action ILIKE ? OR user_name ILIKE $${params.length} OR path ILIKE $${params.length} OR details::text ILIKE $${params.length})`, `%${req.query.q}%`);
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 100, 1), 500);
+    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+    const rows = await many(`SELECT *, COUNT(*) OVER() AS __total FROM audit_log ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY id DESC LIMIT ${limit} OFFSET ${(page - 1) * limit}`, params);
+    const total = rows.length ? +rows[0].__total : 0;
+    rows.forEach((x) => delete x.__total);
+    res.json({ rows, total, entities: (await many('SELECT DISTINCT entity FROM audit_log WHERE entity IS NOT NULL ORDER BY 1')).map((x) => x.entity) });
   } catch (e) { next(e); }
 });
 

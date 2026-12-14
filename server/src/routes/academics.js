@@ -90,8 +90,10 @@ r.get('/attendance/sheet', perm('attendance'), async (req, res, next) => {
     if (!course_id) return res.status(400).json({ error: 'course_id required' });
     if (!isISODate(date)) return res.status(400).json({ error: 'Invalid date' });
     const section = secParam(req.query.section);
-    const rows = await many(`SELECT s.id AS student_id, s.admission_no, s.roll_no, s.section, ${STUDENT_NAME} AS student_name, s.photo_url, s.father_phone, a.status, a.remarks
+    const rows = await many(`SELECT s.id AS student_id, s.admission_no, s.roll_no, s.section, ${STUDENT_NAME} AS student_name, s.photo_url, s.father_phone, a.status, a.remarks,
+        lv.reason AS leave_reason
       FROM students s LEFT JOIN attendance a ON a.student_id=s.id AND a.att_date=$3 AND COALESCE(a.subject_id,0)=$4
+      LEFT JOIN LATERAL (SELECT reason FROM student_leaves l WHERE l.student_id=s.id AND l.status='Approved' AND $3::date BETWEEN l.from_date AND l.to_date LIMIT 1) lv ON TRUE
       WHERE s.course_id=$1 AND ($2::text IS NULL OR s.section=$2) AND s.status='Active' ORDER BY s.section NULLS FIRST, s.roll_no, s.id`, [course_id, section, date, subject_id || 0]);
     res.json({ date, rows, marked: rows.some((x) => x.status), closed: await closedReason(date, 'Students'), allowed: await teacherHasClass(req.user, course_id, section) });
   } catch (e) { next(e); }

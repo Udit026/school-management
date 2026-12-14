@@ -105,4 +105,16 @@ r.get('/', async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
+// the principal's "today at school" numbers (administrators only)
+r.get('/summary', async (req, res, next) => {
+  try {
+    if (req.user.role !== 'admin') return res.status(403).json({ error: 'Only an administrator can see the school summary' });
+    const { isISODate } = require('../services');
+    const date = isISODate(req.query.date) ? req.query.date : todayISO();
+    const { dailySummary, summaryText } = require('../automation');
+    const d = await dailySummary(date);
+    res.json({ ...d, text: summaryText(d) });
+  } catch (e) { next(e); }
+});
+
 module.exports = r;

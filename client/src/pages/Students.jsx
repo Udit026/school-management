@@ -85,7 +85,8 @@ export function StudentForm() {
     if (!inquiryId) return;
     api.get('/r/inquiries/' + inquiryId).then((q) => {
       const [first, ...rest] = String(q.name || '').split(' ');
-      setF((x) => ({ ...x, first_name: x.first_name || first, last_name: x.last_name || rest.join(' '), course_id: x.course_id || q.course_id || '', father_phone: x.father_phone || q.phone || '', father_email: x.father_email || q.email || '' }));
+      setF((x) => ({ ...x, first_name: x.first_name || first, last_name: x.last_name || rest.join(' '), course_id: x.course_id || q.course_id || '', father_phone: x.father_phone || q.phone || '', father_email: x.father_email || q.email || '',
+        father_name: x.father_name || q.parent_name || '', dob: x.dob || q.dob || '', gender: q.gender || x.gender, address_line: x.address_line || q.address || '', prev_school: x.prev_school || q.prev_school || '' }));
     }).catch(() => {});
   }, [inquiryId]);
   if (!loaded) return <Loading />;

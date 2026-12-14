@@ -16,6 +16,7 @@ import { Staff, StaffAttendance, Leaves, Development, Advances, Payroll, HRRepor
 import { Messages, QA, Tests, Classrooms, Forum, Remarks } from './pages/Communication';
 import { Users, Permissions, Backups, Settings, Account } from './pages/System';
 import { SuperLogin, SuperPanel } from './pages/Super';
+import { AuditLog, StudentLeaveRequests, DocumentRequests, MyLeave, MyRequests, AdmissionForm } from './pages/Automation';
 import { MyTimetable, MyAttendance, MyReports, MyFees, MyLibrary, MyShop, MyTransport, MyCertificates, MyCoupons, MyStaff } from './pages/MyPortal';
 
 function RequireAuth({ children }) {
@@ -59,6 +60,7 @@ export default function App() {
         <Route path="/" element={<Entry />} />
         <Route path="/login" element={<Login />} />
         <Route path="/super/login" element={<SuperLogin />} />
+        <Route path="/apply" element={<AdmissionForm />} />
         <Route path="/super" element={<SuperPanel />} />
         <Route path="/app" element={<RequireAuth><Layout /></RequireAuth>}>
           <Route index element={<Dashboard />} />
@@ -86,6 +88,7 @@ export default function App() {
           <Route path="attendance" element={G('attendance', <MarkAttendance />, true)} />
           <Route path="attendance/reports" element={G('attendance', <AttendanceReports />)} />
           <Route path="attendance/sms" element={G('attendance', <SmsLog />)} />
+          <Route path="attendance/leaves" element={G('attendance', <StudentLeaveRequests />)} />
           <Route path="exams" element={G('exams', <ExamsPage />)} />
           <Route path="exams/report-cards" element={G('exams', <ReportCards />)} />
           <Route path="exams/grading" element={G('exams', <Grading />)} />
@@ -93,6 +96,7 @@ export default function App() {
           <Route path="exams/reports" element={G('exams', <InstructorReports />)} />
           <Route path="promotion" element={G('promotion', <Promotion />)} />
           <Route path="certificates" element={G('certificates', <Certificates />)} />
+          <Route path="certificates/requests" element={G('certificates', <DocumentRequests />)} />
           {/* Operations */}
           <Route path="library/books" element={G('library', <LibraryBooks />)} />
           <Route path="library/circulation" element={G('library', <Circulation />)} />
@@ -134,6 +138,7 @@ export default function App() {
           <Route path="system/permissions" element={G('system', <Permissions />)} />
           <Route path="system/backups" element={G('system', <Backups />)} />
           <Route path="system/settings" element={G('system', <Settings />)} />
+          <Route path="system/audit" element={R(['admin'], <AuditLog />)} />
           {/* Self-service */}
           <Route path="my/profile" element={R(SP, <StudentProfile self />)} />
           <Route path="my/timetable" element={R([...SP, 'teacher'], <MyTimetable />)} />
@@ -147,6 +152,8 @@ export default function App() {
           <Route path="my/transport" element={R(SP, <MyTransport />)} />
           <Route path="my/certificates" element={R(SP, <MyCertificates />)} />
           <Route path="my/coupons" element={R(SP, <MyCoupons />)} />
+          <Route path="my/leave" element={R(SP, <MyLeave />)} />
+          <Route path="my/requests" element={R(SP, <MyRequests />)} />
           <Route path="my/staff" element={R(['teacher', 'accountant', 'librarian'], <MyStaff />)} />
           <Route path="*" element={<div className="card card-pad center"><h2>Page not found</h2></div>} />
         </Route>

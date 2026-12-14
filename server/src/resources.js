@@ -93,12 +93,13 @@ const resources = {
       await query('UPDATE students SET section=NULL WHERE course_id=$1 AND section=$2', [sec.course_id, sec.name]);
     } },
 
-  subjects: { table: 'subjects', module: 'info', fields: ['course_id', 'name', 'code', 'teacher_id', 'max_marks'],
+  subjects: { table: 'subjects', module: 'info', fields: ['course_id', 'name', 'code', 'teacher_id', 'max_marks', 'periods_per_week'],
     list: `SELECT x.*, c.name AS course_name, ${STAFF_NAME} AS teacher_name FROM subjects x LEFT JOIN courses c ON c.id=x.course_id LEFT JOIN staff st ON st.id=x.teacher_id`,
     search: ['t.name', 't.code', 't.course_name'], filters: { course_id: 't.course_id', teacher_id: 't.teacher_id' }, order: 't.course_id, t.id',
     beforeSave: async (d, req, id) => {
       need(d, id, 'course_id', 'name');
       if (d.max_marks != null && !(+d.max_marks > 0)) throw bad('Max marks must be more than zero');
+      if (d.periods_per_week != null && !(Number.isInteger(+d.periods_per_week) && +d.periods_per_week >= 0 && +d.periods_per_week <= 60)) throw bad('Periods per week must be a whole number from 0 to 60');
       return d;
     },
     beforeDelete: async (id) => {
@@ -122,15 +123,17 @@ const resources = {
       if (await one('SELECT 1 FROM fee_structures WHERE course_id=$1 AND LOWER(fee_type)=LOWER($2) AND id<>$3', [m.course_id, m.fee_type, id || 0])) throw bad(`"${m.fee_type}" is already in this class's fee structure; edit that line instead`);
       return d;
     } },
-  inquiries: { table: 'inquiries', module: 'info', fields: ['name', 'email', 'phone', 'course_id', 'inquiry_type', 'message', 'status', 'response', 'counseling_date'],
+  inquiries: { table: 'inquiries', module: 'info', fields: ['name', 'email', 'phone', 'course_id', 'inquiry_type', 'message', 'status', 'response', 'counseling_date', 'parent_name', 'dob', 'gender', 'address', 'prev_school'],
     list: `SELECT i.*, c.name AS course_name FROM inquiries i LEFT JOIN courses c ON c.id=i.course_id`,
-    search: ['t.name', 't.phone', 't.email', 't.message'], filters: { status: 't.status', inquiry_type: 't.inquiry_type' },
+    search: ['t.name', 't.phone', 't.email', 't.message', 't.parent_name'], filters: { status: 't.status', inquiry_type: 't.inquiry_type', source: 't.source' },
     beforeSave: async (d, req, id) => {
       need(d, id, 'name');
       if (!id && !d.phone && !d.email) throw bad('Phone or email is required');
       oneOf(d.status, ['New', 'In Progress', 'Closed'], 'Status');
       oneOf(d.inquiry_type, ['Inquiry', 'Counseling', 'Admission'], 'Type');
+      oneOf(d.gender, ['M', 'F', 'O'], 'Gender');
       date(d, 'counseling_date', 'Counseling date');
+      date(d, 'dob', 'Date of birth');
       return d;
     } },
   notices: { table: 'notices', module: 'communication', fields: ['title', 'body', 'audience'],

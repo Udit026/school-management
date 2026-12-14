@@ -15,6 +15,8 @@ async function t(name, fn) {
 }
 const ok = (c, m) => { if (!c) throw new Error(m || 'assertion failed'); };
 const today = new Date().toISOString().slice(0, 10);
+// attendance can be marked only on a working day: the latest day up to today that is not a Sunday (the demo school's weekly off)
+const attDay = (() => { const d = new Date(); if (d.getDay() === 0) d.setDate(d.getDate() - 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();
 
 (async () => {
   console.log('Auth');
@@ -34,7 +36,7 @@ const today = new Date().toISOString().slice(0, 10);
   console.log('Student registration');
   let sid, creds;
   await t('admission wizard creates student, logins, invoices', async () => {
-    const r = await call('admin', 'POST', '/students', { first_name: 'Test', last_name: 'Student', course_id: 10, section: 'A', gender: 'M', father_name: 'Father T', father_phone: '9811111111', siblings: [{ name: 'Bro', age: 8 }] });
+    const r = await call('admin', 'POST', '/students', { first_name: 'Test', last_name: 'Student', course_id: 10, section: 'A', gender: 'M', admission_date: attDay, father_name: 'Father T', father_phone: '9811111111', siblings: [{ name: 'Bro', age: 8 }] });
     sid = r.student.id; creds = r.credentials; ok(r.invoices > 0 && creds.student.password && creds.parent);
   });
   await t('new student can login', async () => { tok.newstu = (await call(null, 'POST', '/auth/login', { username: creds.student.username, password: creds.student.password })).token; });
@@ -117,14 +119,15 @@ const today = new Date().toISOString().slice(0, 10);
 
   console.log('Attendance');
   await t('mark attendance + parent SMS', async () => {
-    const sheet = await call('teacher', 'GET', `/attendance/sheet?course_id=10&section=A&date=${today}`);
-    const r = await call('teacher', 'POST', '/attendance/mark', { date: today, records: sheet.rows.map((x, i) => ({ student_id: x.student_id, status: i === 0 ? 'Absent' : 'Present' })) });
-    ok(r.sms_sent > 0, 'no sms');
+    const sheet = await call('teacher', 'GET', `/attendance/sheet?course_id=10&section=A&date=${attDay}`);
+    const r = await call('teacher', 'POST', '/attendance/mark', { date: attDay, records: sheet.rows.map((x, i) => ({ student_id: x.student_id, status: i === 0 ? 'Absent' : 'Present' })) });
+    // parents are told only about today's attendance (on a Sunday the test marks Saturday, so no message then)
+    ok(attDay === today ? r.sms_sent > 0 : r.sms_sent === 0, 'sms_sent = ' + r.sms_sent);
   });
-  await t('subject-wise attendance', () => call('teacher', 'POST', '/attendance/mark', { date: today, subject_id: 57, records: [{ student_id: sid, status: 'Present' }] }));
+  await t('subject-wise attendance', () => call('teacher', 'POST', '/attendance/mark', { date: attDay, subject_id: 57, records: [{ student_id: sid, status: 'Present' }] }));
   await t('attendance in the future / bad status rejected', async () => {
     await call('teacher', 'POST', '/attendance/mark', { date: '2999-01-01', records: [{ student_id: sid, status: 'Present' }] }, 400);
-    await call('teacher', 'POST', '/attendance/mark', { date: today, records: [{ student_id: sid, status: 'Holiday' }] }, 400);
+    await call('teacher', 'POST', '/attendance/mark', { date: attDay, records: [{ student_id: sid, status: 'Holiday' }] }, 400);
   });
   await t('whole class sheet (all sections) and one section', async () => {
     const all = await call('teacher', 'GET', '/attendance/sheet?course_id=10'); const a = await call('teacher', 'GET', '/attendance/sheet?course_id=10&section=A');
@@ -133,9 +136,9 @@ const today = new Date().toISOString().slice(0, 10);
   await t('reports (class/student/summary)', async () => {
     await call('admin', 'GET', '/attendance/report/class?course_id=10&section=A');
     const s = await call('admin', 'GET', `/attendance/report/student/${sid}`); ok(s.summary.total >= 1);
-    const sum = await call('admin', 'GET', `/attendance/report/summary?from=${today}&to=${today}`); ok(sum.classWise.length && sum.subjectWise.length);
+    const sum = await call('admin', 'GET', `/attendance/report/summary?from=${attDay}&to=${attDay}`); ok(sum.classWise.length && sum.subjectWise.length);
   });
-  await t('parent got notification', async () => ok((await call('parent', 'GET', '/auth/notifications')).some((n) => n.title === 'Attendance update')));
+  await t('parent got notification', async () => ok(attDay !== today || (await call('parent', 'GET', '/auth/notifications')).some((n) => n.title === 'Attendance update')));
 
   console.log('Exams');
   await t('marks entry & class report', async () => {
@@ -238,7 +241,7 @@ const today = new Date().toISOString().slice(0, 10);
     const s = await call('admin', 'POST', '/r/staff', { first_name: 'New', last_name: 'Teacher', basic_salary: 30000, allowances: 5000, staff_type: 'Guest' }); staffId = s.id; ok(s.staff_no);
     const c = await call('admin', 'POST', `/hr/staff/${s.id}/account`, { role: 'teacher' }); tok.newt = (await call(null, 'POST', '/auth/login', { username: c.username, password: c.password })).token;
   });
-  await t('staff attendance bulk', () => call('admin', 'POST', '/hr/attendance/bulk', { date: today, records: [{ staff_id: staffId, status: 'Absent' }] }));
+  await t('staff attendance bulk', () => call('admin', 'POST', '/hr/attendance/bulk', { date: attDay, records: [{ staff_id: staffId, status: 'Absent' }] }));
   await t('teacher applies leave → admin approves', async () => {
     const res = await fetch(BASE + '/me/leaves', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-School': SCHOOL, Authorization: 'Bearer ' + tok.newt }, body: JSON.stringify({ leave_type: 'Unpaid', start_date: today.slice(0, 8) + '01', end_date: today.slice(0, 8) + '02' }) });
     const l = await res.json(); ok(res.ok, JSON.stringify(l));

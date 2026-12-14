@@ -4,6 +4,7 @@ import { Users, Briefcase, Wallet, CalendarCheck, Library, Mail, Package, Triang
 import { useAuth } from '../lib/auth';
 import { fmtDate, inr, inrShort, fmtTime, timeAgo, classLabel } from '../lib/api';
 import { Badge, Loading, Stat, useFetch, Empty, Progress, Avatar } from '../lib/ui';
+import { TodaySummary } from './Automation';
 
 const tip = { contentStyle: { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, fontSize: 12.5 } };
 
@@ -168,6 +169,7 @@ function AdminDash({ d, role }) {
         {role === 'librarian' && d.library && <Stat icon={Receipt} label="Pending Shop Orders" value={d.library.pending_orders} tone="accent" onClick={() => nav('/app/library/orders')} />}
         {d.canteen && <Stat icon={CircleDollarSign} label="Canteen Today" value={inr(d.canteen.today)} hint={`${d.canteen.receipts} receipts`} tone="accent" onClick={() => nav('/app/canteen')} />}
       </div>
+      {role === 'admin' && <TodaySummary />}
 
       <div className="grid g-2-1 mt">
         {d.feeTrend && (

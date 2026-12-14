@@ -19,6 +19,8 @@ const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0
 const addDays = (n, from = new Date()) => { const d = new Date(from); d.setDate(d.getDate() + n); return iso(d); };
 const today = iso(new Date());
 const dow = new Date().getDay() || 7;
+// attendance can be marked only on a working day: the latest day up to today that is not a Sunday (the demo school's weekly off)
+const attDay = (() => { const d = new Date(); if (d.getDay() === 0) d.setDate(d.getDate() - 1); return iso(d); })();
 // the next date (from n days ahead) that falls on the given weekday (1 = Monday ... 7 = Sunday)
 const nextDow = (want, n = 1) => { for (let i = n; i < n + 8; i++) { const d = new Date(); d.setDate(d.getDate() + i); if ((d.getDay() || 7) === want) return iso(d); } };
 
@@ -48,13 +50,13 @@ const nextDow = (want, n = 1) => { for (let i = n; i < n + 8; i++) { const d = n
   console.log('School calendar');
   let hol;
   await t('holiday blocks attendance, removing it allows it again', async () => {
-    hol = await call('admin', 'POST', '/r/calendar_events', { title: 'Test holiday', event_type: 'Holiday', start_date: today, audience: 'Students' });
-    ok(hol.end_date === today, 'end date defaults to start');
-    const sheet = await call('teacher', 'GET', `/attendance/sheet?course_id=10&section=A&date=${today}`);
+    hol = await call('admin', 'POST', '/r/calendar_events', { title: 'Test holiday', event_type: 'Holiday', start_date: attDay, audience: 'Students' });
+    ok(hol.end_date === attDay, 'end date defaults to start');
+    const sheet = await call('teacher', 'GET', `/attendance/sheet?course_id=10&section=A&date=${attDay}`);
     ok(sheet.closed && sheet.closed.includes('Test holiday'), 'sheet not closed');
-    await call('teacher', 'POST', '/attendance/mark', { date: today, records: [{ student_id: sheet.rows[0].student_id, status: 'Present' }] }, 400);
+    await call('teacher', 'POST', '/attendance/mark', { date: attDay, records: [{ student_id: sheet.rows[0].student_id, status: 'Present' }] }, 400);
     await call('admin', 'DELETE', `/r/calendar_events/${hol.id}`);
-    await call('teacher', 'POST', '/attendance/mark', { date: today, records: [{ student_id: sheet.rows[0].student_id, status: 'Present' }] });
+    await call('teacher', 'POST', '/attendance/mark', { date: attDay, records: [{ student_id: sheet.rows[0].student_id, status: 'Present' }] });
   });
   await t('weekly off day blocks attendance', async () => {
     await call('admin', 'PUT', '/system/settings', { weekly_off: `${dow}` });
@@ -76,18 +78,24 @@ const nextDow = (want, n = 1) => { for (let i = n; i < n + 8; i++) { const d = n
   await t('leave days skip the weekly off and holidays', async () => {
     const mon = nextDow(1, 10);
     const h = await call('admin', 'POST', '/r/calendar_events', { title: 'Staff holiday', event_type: 'Holiday', start_date: addDays(2, new Date(mon + 'T00:00')), audience: 'All' });
-    // Monday .. next Monday = 8 days, minus Sunday, minus the Wednesday holiday = 6
-    const l = await call('teacher', 'POST', '/me/leaves', { leave_type: 'Casual', start_date: mon, end_date: addDays(7, new Date(mon + 'T00:00')), reason: 'test' });
-    ok(l.days === 6, 'days = ' + l.days);
+    // Monday .. next Monday = 8 days, minus Sunday, minus the Wednesday holiday = 6 (and minus any other staff holiday of the demo calendar then)
+    const end = addDays(7, new Date(mon + 'T00:00'));
+    const cal = await call('admin', 'GET', `/calendar?from=${mon}&to=${end}`);
+    const other = new Set();
+    for (const e of cal.events) if (e.event_type === 'Holiday' && e.audience !== 'Students' && e.id !== h.id) {
+      for (let d = e.start_date; d <= e.end_date; d = addDays(1, new Date(d + 'T00:00'))) if (d >= mon && d <= end && new Date(d + 'T00:00').getDay() !== 0 && d !== addDays(2, new Date(mon + 'T00:00'))) other.add(d);
+    }
+    const l = await call('teacher', 'POST', '/me/leaves', { leave_type: 'Casual', start_date: mon, end_date: end, reason: 'test' });
+    ok(l.days === 6 - other.size, 'days = ' + l.days + ', expected ' + (6 - other.size));
     await call('admin', 'DELETE', `/r/leaves/${l.id}`);
     await call('admin', 'DELETE', `/r/calendar_events/${h.id}`);
   });
 
   console.log('Teachers work only with their own classes');
   await t('teacher cannot mark attendance of a class they do not teach', async () => {
-    const sheet = await call('teacher', 'GET', `/attendance/sheet?course_id=12&date=${today}`);
+    const sheet = await call('teacher', 'GET', `/attendance/sheet?course_id=12&date=${attDay}`);
     ok(sheet.allowed === false);
-    await call('teacher', 'POST', '/attendance/mark', { date: today, records: [{ student_id: sheet.rows[0].student_id, status: 'Present' }] }, 403);
+    await call('teacher', 'POST', '/attendance/mark', { date: attDay, records: [{ student_id: sheet.rows[0].student_id, status: 'Present' }] }, 403);
   });
   await t('teacher cannot enter marks of another teacher\'s subject', async () => {
     const ex = (await call('admin', 'GET', '/lookup/exams?course_id=10'))[0];

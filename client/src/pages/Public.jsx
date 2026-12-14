@@ -1,7 +1,7 @@
 import { useNavigate } from 'react-router-dom';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { GraduationCap } from 'lucide-react';
-import { clearSchool, hostSchool } from '../lib/api';
+import { api, clearSchool, hostSchool } from '../lib/api';
 import { toast } from '../lib/ui';
 import { useAuth } from '../lib/auth';
 import { useSchool } from '../lib/school';
@@ -14,6 +14,9 @@ export function Login() {
   const [p, setP] = useState('');
   const [busy, setBusy] = useState(false);
   const expired = new URLSearchParams(location.search).get('expired');
+  // link to the online admission form, when the school takes forms online
+  const [applyOpen, setApplyOpen] = useState(false);
+  useEffect(() => { api.get('/public/admission-form').then((f) => setApplyOpen(!!f.open)).catch(() => {}); }, []);
   const submit = async (e) => {
     e?.preventDefault();
     setBusy(true);
@@ -51,6 +54,7 @@ export function Login() {
             </>
           )}
           <div className="center mt row" style={{ justifyContent: 'center', gap: 18 }}>
+            {applyOpen && <a href="/apply" className="small bold" onClick={(e) => { e.preventDefault(); nav('/apply'); }}>New admission? Apply online</a>}
             {!hostSchool() && <a href="/" className="small" onClick={() => clearSchool()}>Change school</a>}
           </div>
         </div>

@@ -5,6 +5,7 @@ import { useAuth } from '../lib/auth';
 import { DataTable, SearchBox } from '../lib/DataTable';
 import { FormFields, SearchSelect } from '../lib/Form';
 import { Badge, Loading, Modal, PageHeader, toast, useFetch, confirmDialog, useDebounce, Avatar, useLookup, Stat } from '../lib/ui';
+import { AutomationSettings } from './Automation';
 
 const ROLES = ['admin', 'teacher', 'accountant', 'librarian', 'student', 'parent'];
 // student logins are created from the admission form, so they are not offered here
@@ -130,7 +131,7 @@ export function Settings() {
   return (
     <>
       <PageHeader title="Settings" subtitle="System-wide configuration." />
-      <div className="card card-pad" style={{ maxWidth: 640 }}>
+      <div className="card card-pad" style={{ maxWidth: 760 }}>
         <FormFields values={data} setValues={setData} fields={[
           { name: 'current_academic_year', label: 'Current academic year', placeholder: '2026-27', hint: 'Used for new admissions, fee invoices and exams' },
           { name: 'admission_prefix', label: 'Admission number prefix', placeholder: 'DPS', hint: 'Admission numbers look like PREFIX + year + serial, e.g. DPS2026001' },
@@ -147,6 +148,7 @@ export function Settings() {
           })}</div>
           <span className="field-hint">The school is closed on these days every week: no attendance, not shown in the time table, not counted in leave / salary days. Holidays go in the School Calendar.</span>
         </div>
+        <AutomationSettings data={data} setData={setData} />
         {can('system', true) && <button className="btn btn-primary mt" onClick={save}><Save size={16} /> Save</button>}
       </div>
     </>

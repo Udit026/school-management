@@ -11,7 +11,8 @@
     "test:multi": "node tests/multischool.test.js",
     "db:copy": "node src/copydb.js",
     "storage:sync": "node src/syncstorage.js",
-    "test:features": "node tests/features.test.js"
+    "test:features": "node tests/features.test.js",
+    "test:automation": "node tests/automation.test.js"
   },
   "keywords": [],
   "author": "",

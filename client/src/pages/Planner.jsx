@@ -1,7 +1,7 @@
 // School calendar, homework, substitute teachers, exams & datesheet, admit cards, report cards, grading
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { ChevronLeft, ChevronRight, Plus, CalendarClock, IdCard, FileText, Eye, EyeOff, ClipboardCheck, Printer, Save, Paperclip, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Plus, CalendarClock, IdCard, FileText, Eye, EyeOff, ClipboardCheck, Printer, Save, Paperclip, X, Wand2 } from 'lucide-react';
 import { api, fmtDate, fmtTime, today, DAYS, classLabel } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { CrudPage, CrudTable } from '../lib/CrudPage';
@@ -209,6 +209,12 @@ export function Substitutions() {
     } catch (e) { toast.error(e); }
   };
   const open = data ? data.teachers.reduce((a, t) => a + t.slots.filter((s) => !s.substitute_staff_id).length, 0) : 0;
+  const autoArrange = async () => {
+    try {
+      const r = await api.post('/substitutions/auto', { date, staff_ids: extra });
+      toast.success(`${r.arranged.length} period(s) arranged${r.unfilled.length ? ` · ${r.unfilled.length} still need a teacher (nobody free)` : ''}; the teachers are notified`); reload();
+    } catch (e) { toast.error(e); }
+  };
   return (
     <>
       <PageHeader title="Substitute Teachers" subtitle="When a teacher is absent or on leave, give each of their periods to a free teacher for that day. Only teachers free in that period are offered.">
@@ -219,6 +225,7 @@ export function Substitutions() {
         {editable && <div style={{ minWidth: 260 }}><select className="input" value="" onChange={(e) => e.target.value && setExtra([...new Set([...extra, +e.target.value])])}>
           <option value="">+ Add a teacher who is away (duty, training…)</option>{teachers.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}</select></div>}
         {data && <span className="small muted">{data.day} · {open ? `${open} period(s) still need a teacher` : 'all periods covered'}</span>}
+        {editable && data && !data.closed && open > 0 && <button className="btn btn-primary btn-sm" onClick={autoArrange}><Wand2 size={15} /> Arrange automatically</button>}
       </div></div>
       {loading || !data ? <Loading /> : data.closed ? <div className="card"><Empty text={`School is closed: ${data.closed}`} /></div> : (
         <div className="print-area">

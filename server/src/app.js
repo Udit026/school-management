@@ -62,6 +62,16 @@ app.get('/api/cron/backups', async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
+// automatic jobs (monthly invoices, payroll, daily summary): a Cron Job calls this every hour on Vercel
+app.get('/api/cron/automation', async (req, res, next) => {
+  try {
+    const secret = process.env.CRON_SECRET;
+    if (!secret || req.headers.authorization !== 'Bearer ' + secret) return res.status(401).json({ error: 'Not allowed' });
+    await ready();
+    res.json(await require('./automation').runAutomation());
+  } catch (e) { next(e); }
+});
+
 // everything else needs the database to be ready
 app.use((req, res, next) => ready().then(() => next(), (e) => {
   console.error('✘ Database not ready: ' + e.message);
@@ -77,6 +87,7 @@ app.use('/api/public', require('./routes/public'));
 
 // ---------- Authenticated ----------
 app.use('/api', authRequired);
+app.use('/api', require('./audit').auditMiddleware(resources));
 app.use('/api/lookup', require('./routes/lookup'));
 app.use('/api/dashboard', require('./routes/dashboard'));
 app.use('/api/me', require('./routes/me'));
@@ -85,6 +96,8 @@ app.use('/api/system', require('./routes/system'));
 app.use('/api/comm', require('./routes/communication'));
 app.use('/api', require('./routes/academics').router);
 app.use('/api', require('./routes/planner'));
+app.use('/api', require('./routes/ttgen'));
+app.use('/api', require('./routes/requests'));
 app.use('/api', require('./routes/operations'));
 app.use('/api', require('./routes/finance').router);
 

@@ -130,6 +130,7 @@ What is different from a normal server, and already handled:
 | --- | --- |
 | photos and backups in `server/uploads`, `server/backups` | a private **Supabase Storage** bucket (`STORAGE_DRIVER=supabase`, the default on Vercel) |
 | automatic backups by a timer inside the server | a **Vercel Cron Job** calls `/api/cron/backups` every hour (protected by `CRON_SECRET`) |
+| automatic jobs (invoices, payroll, summary) by the same timer | a second Cron Job calls `/api/cron/automation` every hour (same `CRON_SECRET`) |
 | database upgrades when the server starts | before the first request of a new deployment |
 | pool of 10 connections | 3 per server copy, idle ones closed quickly (`attachDatabasePool`) |
 | wrong-password counter in memory | in the database (`platform.login_failures`), shared by all server copies |
@@ -205,6 +206,24 @@ Plus: role-based dashboards with charts, notifications, dark mode, mobile-respon
 
 Monthly / quarterly fee invoices now carry the month in their name, so "Generate invoices" works every month.
 
+## Automation (version 4)
+
+Everything here is **off** until the school switches it on in System Management → Settings → Automation.
+The jobs run every hour (timer in the server, or the Vercel Cron Job) and each one only once per month / day;
+"Run due jobs now" runs them at once.
+
+| Feature | Where | What it does |
+|---|---|---|
+| Monthly fee invoices | Settings → Automation | On the chosen date: monthly fees every month, quarterly fees in Apr / Jul / Oct / Jan, yearly fees in April. Never twice for the same month. Admin and accountant are notified. |
+| Payroll | Settings → Automation | On the chosen date, last month's payroll from staff attendance and leave. A month that HR already worked on is never changed. |
+| Substitutes on leave approval | Settings → Automation | Approving a teacher's leave gives every period of those days to a free teacher (one who teaches that class first). "Arrange automatically" in Substitute Teachers does the same for any day. |
+| Evening summary | Settings → Automation, Dashboard | Attendance, classes not marked, staff away, fees today, overdue fees, pending requests: a card on the principal's dashboard and a notification in the evening. |
+| Time table generator | Time Table → Make automatically | Fills the time table of the chosen classes / sections from Subjects (teacher, "periods per week"), periods and weekly off. No teacher clash (other classes are respected). Preview first; keeps filled periods or makes it again. |
+| Online admission form | Settings → Automation (link), `/apply` | Parents fill a form on the school's link; it arrives in Inquiries as an Online admission inquiry; "Admit" fills the admission form from it. Spam protection: hidden field, 3 forms per mobile number a day, 10 per address in 15 minutes. |
+| Leave of a student | Portal → Leave Request; Attendance → Leave Requests | Parent / student asks; class teacher approves or rejects; family notified; the attendance sheet marks those days as Leave. |
+| TC / document requests | Portal → TC / Documents; Certificates → Document Requests | Parent asks for a TC, bonafide …; the office marks it ready / issued / rejected; family notified. |
+| Audit log | System Management → Audit Log (administrators) | Every change: who, when, what was sent; edits keep old and new values, deletions keep the removed record. Passwords are never written. Kept across backup restores, pruned after ~400 days. |
+
 ## 7. Tests
 
 With the server running:
@@ -213,6 +232,7 @@ With the server running:
 npm test            # 95 end-to-end API tests for every module & workflow incl. sections and data-safety rules (demo school)
 npm run test:multi  # 27 multi-school tests: isolation, tokens, plan limits, suspend, backups
 npm run test:features # 39 tests: calendar, homework, substitutes, datesheet / admit card / report card, grading, concessions, late fee, import
+npm run test:automation # 35 tests: automatic invoices / payroll / summary / substitutes, time table generator, online admission, leave & document requests, audit log
 npm run db:init   # reset demo data afterwards (run it before each suite)
 ```
 

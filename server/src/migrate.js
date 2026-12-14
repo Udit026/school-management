@@ -1,7 +1,7 @@
 // Upgrades the tables of an existing school to the current version of schema.sql.
 // Runs automatically on every server start for every school (each step is safe to run again).
 // The version a school is on is kept in its settings table (key "schema_version").
-const LATEST = 3;
+const LATEST = 4;
 const ROLES_SQL = "'admin','teacher','accountant','librarian','student','parent'";
 
 const getVersion = async (c) => {
@@ -208,6 +208,65 @@ async function toV3(c) {
   await addMissingPermissions(c);
 }
 
+// v4: automation (time table generator, online admission form, leave / document requests of students, audit log)
+async function toV4(c) {
+  await c.query(`
+    ALTER TABLE subjects ADD COLUMN IF NOT EXISTS periods_per_week INT CHECK (periods_per_week IS NULL OR (periods_per_week >= 0 AND periods_per_week <= 60));
+    ALTER TABLE inquiries ADD COLUMN IF NOT EXISTS parent_name VARCHAR(150);
+    ALTER TABLE inquiries ADD COLUMN IF NOT EXISTS dob DATE;
+    ALTER TABLE inquiries ADD COLUMN IF NOT EXISTS gender VARCHAR(1);
+    ALTER TABLE inquiries ADD COLUMN IF NOT EXISTS address TEXT;
+    ALTER TABLE inquiries ADD COLUMN IF NOT EXISTS prev_school VARCHAR(200);
+    ALTER TABLE inquiries ADD COLUMN IF NOT EXISTS source VARCHAR(20) NOT NULL DEFAULT 'Office';
+    CREATE TABLE IF NOT EXISTS student_leaves (
+      id SERIAL PRIMARY KEY,
+      student_id INT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+      from_date DATE NOT NULL,
+      to_date DATE NOT NULL,
+      reason TEXT NOT NULL,
+      status VARCHAR(12) NOT NULL DEFAULT 'Pending' CHECK (status IN ('Pending','Approved','Rejected','Cancelled')),
+      remarks VARCHAR(300),
+      applied_by INT REFERENCES users(id) ON DELETE SET NULL,
+      decided_by INT REFERENCES users(id) ON DELETE SET NULL,
+      decided_at TIMESTAMP,
+      created_at TIMESTAMP DEFAULT NOW(),
+      CHECK (to_date >= from_date)
+    );
+    CREATE TABLE IF NOT EXISTS document_requests (
+      id SERIAL PRIMARY KEY,
+      student_id INT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+      doc_type VARCHAR(60) NOT NULL,
+      purpose TEXT,
+      status VARCHAR(12) NOT NULL DEFAULT 'Pending' CHECK (status IN ('Pending','Ready','Issued','Rejected','Cancelled')),
+      remarks VARCHAR(300),
+      requested_by INT REFERENCES users(id) ON DELETE SET NULL,
+      handled_by INT REFERENCES users(id) ON DELETE SET NULL,
+      created_at TIMESTAMP DEFAULT NOW(),
+      updated_at TIMESTAMP DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS audit_log (
+      id BIGSERIAL PRIMARY KEY,
+      at TIMESTAMP NOT NULL DEFAULT NOW(),
+      user_id INT,
+      user_name VARCHAR(150),
+      role VARCHAR(20),
+      method VARCHAR(8) NOT NULL,
+      path VARCHAR(300) NOT NULL,
+      action VARCHAR(150) NOT NULL,
+      entity VARCHAR(60),
+      entity_id VARCHAR(40),
+      status INT,
+      ip VARCHAR(60),
+      details JSONB
+    );
+    CREATE INDEX IF NOT EXISTS idx_student_leaves ON student_leaves(student_id, from_date);
+    CREATE INDEX IF NOT EXISTS idx_doc_requests ON document_requests(status, created_at);
+    CREATE INDEX IF NOT EXISTS idx_audit_at ON audit_log(at);
+    CREATE INDEX IF NOT EXISTS idx_audit_entity ON audit_log(entity, entity_id);
+  `);
+  await addMissingPermissions(c);
+}
+
 // new modules get their default permissions (rows a school already changed are left alone)
 async function addMissingPermissions(c) {
   const { defaultPermissionRows } = require('./permissions');
@@ -233,6 +292,7 @@ async function migrateSchool(c, school) {
   try {
     if (from < 2) await toV2(c, school);
     if (from < 3) await toV3(c);
+    if (from < 4) await toV4(c);
     await setVersion(c);
     await c.query('COMMIT');
   } catch (e) {

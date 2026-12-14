@@ -51,15 +51,17 @@ export function Inquiries() {
   const { can } = useAuth();
   return (
     <>
-      <PageHeader title="Inquiries & Counseling" subtitle="Admission inquiries and counseling requests. Add them, respond, schedule counseling and track status." />
+      <PageHeader title="Inquiries & Counseling" subtitle="Admission inquiries and counseling requests. Add them, respond, schedule counseling and track status. Forms sent from the online admission form come here too." />
       <CrudTable resource="inquiries" module="info" title="Inquiry" formSize="lg"
-        filters={[{ name: 'status', label: 'Status', options: ['New', 'In Progress', 'Closed'] }, { name: 'inquiry_type', label: 'Type', options: ['Inquiry', 'Counseling', 'Admission'] }]}
+        filters={[{ name: 'status', label: 'Status', options: ['New', 'In Progress', 'Closed'] }, { name: 'inquiry_type', label: 'Type', options: ['Inquiry', 'Counseling', 'Admission'] }, { name: 'source', label: 'Came from', options: ['Office', 'Online'] }]}
         columns={[{ label: 'Received', render: (r) => <span className="small">{timeAgo(r.created_at)}</span> }, { label: 'Name', key: 'name', render: (r) => <><b>{r.name}</b><div className="tiny faint row" style={{ gap: 8 }}><span><Phone size={11} /> {r.phone}</span>{r.email && <span><Mail size={11} /> {r.email}</span>}</div></> },
-          { label: 'Type', key: 'inquiry_type', render: (r) => <Badge color="purple" plain>{r.inquiry_type}</Badge> }, { label: 'Course', key: 'course_name' }, { label: 'Message', key: 'message', render: (r) => <span className="small">{r.message}</span> },
+          { label: 'Type', key: 'inquiry_type', render: (r) => <><Badge color="purple" plain>{r.inquiry_type}</Badge>{r.source === 'Online' && <> <Badge color="blue" plain>Online</Badge></>}{r.parent_name && <div className="tiny faint">Parent: {r.parent_name}</div>}</> }, { label: 'Course', key: 'course_name' }, { label: 'Message', key: 'message', render: (r) => <span className="small">{r.message}</span> },
           { label: 'Counseling', render: (r) => r.counseling_date ? fmtDate(r.counseling_date) : '—' }, { label: 'Status', key: 'status', render: (r) => <Badge>{r.status}</Badge> }]}
         fields={[{ name: 'name', label: 'Name', required: true }, { name: 'phone', label: 'Phone' }, { name: 'email', label: 'Email' }, { name: 'course_id', label: 'Course', type: 'lookup', lookup: 'courses' },
           { name: 'inquiry_type', label: 'Type', type: 'select', options: ['Inquiry', 'Counseling', 'Admission'] }, { name: 'status', label: 'Status', type: 'select', options: ['New', 'In Progress', 'Closed'] },
-          { name: 'counseling_date', label: 'Counseling date', type: 'date' }, { name: 'message', label: 'Message', type: 'textarea' }, { name: 'response', label: 'Response / Notes', type: 'textarea' }]}
+          { name: 'counseling_date', label: 'Counseling date', type: 'date' }, { name: 'parent_name', label: "Parent's name" }, { name: 'dob', label: 'Date of birth (child)', type: 'date' },
+          { name: 'gender', label: 'Gender (child)', type: 'select', options: [{ value: 'M', label: 'Male' }, { value: 'F', label: 'Female' }, { value: 'O', label: 'Other' }] }, { name: 'prev_school', label: 'Previous school' },
+          { name: 'address', label: 'Address', type: 'textarea' }, { name: 'message', label: 'Message', type: 'textarea' }, { name: 'response', label: 'Response / Notes', type: 'textarea' }]}
         initial={{ inquiry_type: 'Inquiry', status: 'New' }}
         rowActions={(r) => can('students', true) && r.status !== 'Closed' && <button className="btn btn-xs btn-primary" title="Start admission with this inquiry's details" onClick={() => nav('/app/students/new?inquiry=' + r.id)}><UserPlus size={13} /> Admit</button>} />
     </>
