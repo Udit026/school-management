@@ -33,8 +33,12 @@ function feeTypesDueIn(structures, month) {
   return [...types];
 }
 
+const { tenant } = require('./db');
+const { moduleOn } = require('./modules');
+const hasModule = (m) => { const t = tenant(); return moduleOn(m, t && t.modules); };
+
 async function autoInvoices(s, today) {
-  if (s.auto_invoices !== 'true') return null;
+  if (s.auto_invoices !== 'true' || !hasModule('fees')) return null;
   const month = today.slice(0, 7);
   if (s.auto_invoice_last === month || +today.slice(8, 10) < +s.auto_invoice_day) return null;
   const { generateFeeInvoices } = require('./routes/finance');
@@ -53,7 +57,7 @@ async function autoInvoices(s, today) {
 }
 
 async function autoPayroll(s, today) {
-  if (s.auto_payroll !== 'true') return null;
+  if (s.auto_payroll !== 'true' || !hasModule('hr')) return null;
   const month = prevMonthOf(today.slice(0, 7));
   if (s.auto_payroll_last === month || +today.slice(8, 10) < +s.auto_payroll_day) return null;
   // a month that HR already worked on is never changed by the automatic run
@@ -151,11 +155,11 @@ async function tickSchool() {
 
 async function runAutomation() {
   const result = { schools: 0, ran: {} };
-  const schools = await pmany(`SELECT code, name, schema_name FROM platform.schools WHERE status='active' ORDER BY id`);
+  const schools = await pmany(`SELECT code, name, schema_name, modules FROM platform.schools WHERE status='active' ORDER BY id`);
   for (const sc of schools) {
     result.schools++;
     try {
-      const r = await runInSchool({ code: sc.code, name: sc.name, schema: sc.schema_name }, tickSchool);
+      const r = await runInSchool({ code: sc.code, name: sc.name, schema: sc.schema_name, modules: sc.modules }, tickSchool);
       if (Object.keys(r).length) result.ran[sc.code] = r;
     } catch (e) { result.ran[sc.code] = { error: e.message }; console.error(`[automation:${sc.code}] failed:`, e.message); }
   }

@@ -451,7 +451,7 @@ export function InstructorReports() {
 
 /* ---------------- Transfer / Promotion ---------------- */
 export function Promotion() {
-  const { can, academicYear } = useAuth();
+  const { can, academicYear, moduleOn } = useAuth();
   const editable = can('promotion', true);
   const [tab, setTab] = useState('promote');
   const [from, setFrom] = useState('');
@@ -512,7 +512,7 @@ export function Promotion() {
                 <label className="check"><input type="checkbox" checked={keepSection} onChange={(e) => setKeepSection(e.target.checked)} /> Keep each student's section name (A → A, B → B)</label>
                 {!keepSection && <div className="field"><label>To section</label><SectionSelect courseId={to} value={toSection} onChange={setToSection} /></div>}
                 <div className="field"><label>New academic year</label><input className="input" value={year} placeholder="2027-28" onChange={(e) => setYear(e.target.value)} /></div>
-                <label className="check"><input type="checkbox" checked={genFees} onChange={(e) => setGenFees(e.target.checked)} /> Create fee invoices from the new class fee structure</label>
+                {moduleOn('fees') && <label className="check"><input type="checkbox" checked={genFees} onChange={(e) => setGenFees(e.target.checked)} /> Create fee invoices from the new class fee structure</label>}
                 <div className="small faint">Roll numbers are given again in the new class / section. Section capacity is checked.</div>
               </>}
               {editable && <button className="btn btn-primary" disabled={busy || !from || !sel.length || (!to && !graduate)} onClick={promote}><GraduationCap size={16} /> {graduate ? 'Graduate' : 'Promote'} {sel.length} students</button>}

@@ -287,7 +287,7 @@ r.put('/hr/leaves/:id/decision', perm('hr', true), async (req, res, next) => {
     if (st) await notify(st.user_id, `Leave ${status}`, `Your ${l.leave_type} leave (${l.start_date} to ${l.end_date}) is ${status}.`, '/my/leaves');
     // substitute teachers for the periods of the leave, when the school has switched it on (Settings)
     let substitutes = null;
-    if (status === 'Approved' && (await getSetting('auto_substitute', 'false')) === 'true') {
+    if (status === 'Approved' && require('../modules').moduleOn('timetable', req.school.modules) && (await getSetting('auto_substitute', 'false')) === 'true') {
       try { substitutes = await require('./planner').arrangeForLeave(l, req.user.id); } catch (e) { console.error('[auto substitute]', e.message); }
     }
     res.json(substitutes ? { ...l, substitutes } : l);

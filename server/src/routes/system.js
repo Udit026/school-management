@@ -146,7 +146,11 @@ r.delete('/users/:id', edit, async (req, res, next) => {
 });
 
 r.get('/permissions', view, async (req, res, next) => {
-  try { res.json({ modules: MODULES, roles: ROLES, rows: await many('SELECT * FROM role_permissions ORDER BY role, module') }); } catch (e) { next(e); }
+  try {
+    // only the modules this school has
+    const { moduleOn } = require('../modules');
+    res.json({ modules: MODULES.filter((m) => moduleOn(m.key, req.school.modules)), roles: ROLES, rows: await many('SELECT * FROM role_permissions ORDER BY role, module') });
+  } catch (e) { next(e); }
 });
 r.put('/permissions', edit, adminOnly, async (req, res, next) => {
   try {

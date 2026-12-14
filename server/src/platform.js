@@ -37,6 +37,8 @@ async function createPlatformTables(c) {
       notes TEXT,
       created_at TIMESTAMP DEFAULT NOW()
     );
+    -- modules the school has bought; NULL = the full system (see modules.js)
+    ALTER TABLE platform.schools ADD COLUMN IF NOT EXISTS modules TEXT[];
     -- wrong password counter, shared by every server instance (Vercel runs many)
     CREATE TABLE IF NOT EXISTS platform.login_failures (
       key TEXT PRIMARY KEY,
@@ -122,6 +124,7 @@ async function provisionSchool(o) {
   const schema = 's_' + code;
   if (await pone('SELECT 1 FROM platform.schools WHERE code=$1 OR schema_name=$2', [code, schema])) throw bad(`School code "${code}" is already taken`);
   if (o.custom_domain && (await pone('SELECT 1 FROM platform.schools WHERE custom_domain=$1', [String(o.custom_domain).toLowerCase()]))) throw bad('This domain is already used by another school');
+  const modules = require('./modules').normalizeModules(o.modules);
 
   const { populateBlank, populateDemo } = require('./seed');
   const { setVersion, prefixFromCode } = require('./migrate');
@@ -142,7 +145,7 @@ async function provisionSchool(o) {
     const school = await registerSchool(c, {
       code, name, schema_name: schema, plan: o.plan || 'Standard', max_students: o.max_students ? +o.max_students : null,
       expires_at: o.expires_at || null, custom_domain: o.custom_domain ? String(o.custom_domain).toLowerCase() : null, admin_username: adminUsername,
-      contact_name: o.contact_name || null, contact_email: o.contact_email || null, contact_phone: o.contact_phone || null, notes: o.notes || null,
+      contact_name: o.contact_name || null, contact_email: o.contact_email || null, contact_phone: o.contact_phone || null, notes: o.notes || null, modules,
     });
     await c.query('COMMIT');
     clearSchoolCache();

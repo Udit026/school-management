@@ -72,7 +72,7 @@ export function StudentForm() {
   const [sp] = useSearchParams();
   const inquiryId = !id && sp.get('inquiry');
   const nav = useNavigate();
-  const { academicYear } = useAuth();
+  const { academicYear, moduleOn } = useAuth();
   const [step, setStep] = useState(0);
   const [f, setF] = useState({ gender: 'M', section: '', admission_date: today(), academic_year: academicYear, siblings: [], generate_fees: true, create_parent: true });
   const [loaded, setLoaded] = useState(!id);
@@ -170,7 +170,7 @@ export function StudentForm() {
             <div className="form-grid cols-3">{I('prev_school', 'Previous school')}{I('prev_class', 'Previous class')}{I('prev_percentage', 'Previous %', { type: 'number', step: 'any' })}{I('prev_board', 'Board')}</div>
             {!id && (
               <div className="notice info mt" style={{ flexDirection: 'column', gap: 8 }}>
-                <label className="check"><input type="checkbox" checked={f.generate_fees} onChange={set('generate_fees')} /> Generate fee invoices from the class fee structure</label>
+                {moduleOn('fees') && <label className="check"><input type="checkbox" checked={f.generate_fees} onChange={set('generate_fees')} /> Generate fee invoices from the class fee structure</label>}
                 <label className="check"><input type="checkbox" checked={f.create_parent} onChange={set('create_parent')} /> Create parent login account</label>
                 <div className="field" style={{ maxWidth: 300 }}><label>Student password (auto-generated if blank)</label><input className="input" value={f.password || ''} onChange={set('password')} /></div>
               </div>

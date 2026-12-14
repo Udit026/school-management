@@ -40,7 +40,7 @@ function currentSchema() {
   return t.schema;
 }
 // run fn with a school context (used by middleware, scheduler, scripts)
-const runInSchool = (school, fn) => als.run({ schema: school.schema, code: school.code, name: school.name }, fn);
+const runInSchool = (school, fn) => als.run({ schema: school.schema, code: school.code, name: school.name, modules: school.modules || null }, fn);
 // keep the school context across callbacks that Node runs outside the request chain (e.g. file upload parsing)
 const bindTenant = (mw) => (req, res, next) => {
   const store = als.getStore();

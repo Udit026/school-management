@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Download, Upload, FileSpreadsheet, CircleCheck, CircleAlert, KeyRound } from 'lucide-react';
 import { api } from '../lib/api';
+import { useAuth } from '../lib/auth';
 import { exportCSV } from '../lib/DataTable';
 import { Badge, Empty, Loading, PageHeader, toast, useFetch, confirmDialog } from '../lib/ui';
 
@@ -59,6 +60,7 @@ const cell = (v) => {
 
 export function StudentImport() {
   const nav = useNavigate();
+  const { moduleOn } = useAuth();
   const classes = useFetch('/lookup/courses').data;
   const [file, setFile] = useState(null);
   const [rows, setRows] = useState(null);
@@ -136,7 +138,7 @@ export function StudentImport() {
           {!!unknown.length && <div className="tiny mt" style={{ color: 'var(--warning, #b45309)' }}>These columns are not used: {unknown.join(', ')}</div>}
           <div className="mt grid" style={{ gap: 6 }}>
             <label className="check"><input type="checkbox" checked={opts.create_logins} onChange={(e) => setOpts({ ...opts, create_logins: e.target.checked })} /> Create student & parent logins (brothers / sisters share one parent login by father's phone)</label>
-            <label className="check"><input type="checkbox" checked={opts.generate_fees} onChange={(e) => setOpts({ ...opts, generate_fees: e.target.checked })} /> Make fee invoices from each class's fee structure</label>
+            {moduleOn('fees') && <label className="check"><input type="checkbox" checked={opts.generate_fees} onChange={(e) => setOpts({ ...opts, generate_fees: e.target.checked })} /> Make fee invoices from each class's fee structure</label>}
           </div>
         </div>
       </div>

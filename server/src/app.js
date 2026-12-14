@@ -88,6 +88,19 @@ app.use('/api/public', require('./routes/public'));
 // ---------- Authenticated ----------
 app.use('/api', authRequired);
 app.use('/api', require('./audit').auditMiddleware(resources));
+// pages of the student / parent / staff portal that belong to a module the school has not bought
+const MODULE_PATHS = [
+  [/^\/api\/me\/timetable/, 'timetable'], [/^\/api\/substitutions\/mine/, 'timetable'], [/^\/api\/me\/attendance/, 'attendance'], [/^\/api\/me\/student-leaves/, 'attendance'],
+  [/^\/api\/me\/reports/, 'exams'], [/^\/api\/my-exams/, 'exams'], [/^\/api\/me\/receipt/, 'fees'], [/^\/api\/me\/(catalogue|orders)/, 'library'],
+  [/^\/api\/me\/(staff|leaves)/, 'hr'], [/^\/api\/calendar/, 'calendar'], [/^\/api\/homework\/mine/, 'homework'], [/^\/api\/me\/document-requests/, 'certificates'],
+  [/^\/api\/comm\/(?!notices\/feed)/, 'communication'],
+];
+app.use('/api', (req, res, next) => {
+  const { moduleOn } = require('./modules');
+  const hit = MODULE_PATHS.find(([re]) => re.test(req.originalUrl));
+  if (hit && !moduleOn(hit[1], req.school && req.school.modules)) return res.status(403).json({ error: 'This module is not part of your school\'s plan', code: 'MODULE_OFF' });
+  next();
+});
 app.use('/api/lookup', require('./routes/lookup'));
 app.use('/api/dashboard', require('./routes/dashboard'));
 app.use('/api/me', require('./routes/me'));

@@ -16,7 +16,7 @@ export const admissionLink = () => `${location.origin}/apply${hostSchool() ? '' 
 
 /* ======================= Settings → Automation ======================= */
 export function AutomationSettings({ data, setData }) {
-  const { user } = useAuth();
+  const { user, moduleOn } = useAuth();
   const [running, setRunning] = useState(false);
   const st = data.automation_status || {};
   const run = async () => {
@@ -36,12 +36,12 @@ export function AutomationSettings({ data, setData }) {
       <h3 className="row" style={{ marginBottom: 4 }}><Wand2 size={17} /> Automation</h3>
       <p className="small muted" style={{ marginTop: 0 }}>Work the system can do by itself. Everything here is off until you switch it on. The jobs run every hour and each one only once per month / day.</p>
       <FormFields values={data} setValues={setData} fields={[
-        { name: 'auto_invoices', label: 'Monthly fee invoices', type: 'select', options: yesNo, hint: 'Monthly fees every month; quarterly fees in April, July, October, January; yearly fees in April. A student never gets the same month twice.' },
-        { name: 'auto_invoice_day', label: 'Make them on date', type: 'number', min: 1, max: 28, showIf: (v) => v.auto_invoices === 'true' },
-        { name: 'auto_invoice_due_days', label: 'Due after (days)', type: 'number', min: 0, max: 60, showIf: (v) => v.auto_invoices === 'true', hint: 'e.g. made on the 1st, due 10 days later' },
-        { name: 'auto_payroll', label: 'Payroll of last month', type: 'select', options: yesNo, hint: 'Made from staff attendance and approved leave. A month you already worked on is never changed. You still mark salaries paid.' },
-        { name: 'auto_payroll_day', label: 'Make it on date', type: 'number', min: 1, max: 28, showIf: (v) => v.auto_payroll === 'true' },
-        { name: 'auto_substitute', label: 'Substitute teachers on leave approval', type: 'select', options: yesNo, hint: 'When a teacher\'s leave is approved, each of their periods gets a free teacher (one who knows the class first). You can still change them in Substitute Teachers.' },
+        { name: 'auto_invoices', label: 'Monthly fee invoices', type: 'select', options: yesNo, showIf: () => moduleOn('fees'), hint: 'Monthly fees every month; quarterly fees in April, July, October, January; yearly fees in April. A student never gets the same month twice.' },
+        { name: 'auto_invoice_day', label: 'Make them on date', type: 'number', min: 1, max: 28, showIf: (v) => moduleOn('fees') && v.auto_invoices === 'true' },
+        { name: 'auto_invoice_due_days', label: 'Due after (days)', type: 'number', min: 0, max: 60, showIf: (v) => moduleOn('fees') && v.auto_invoices === 'true', hint: 'e.g. made on the 1st, due 10 days later' },
+        { name: 'auto_payroll', label: 'Payroll of last month', type: 'select', options: yesNo, showIf: () => moduleOn('hr'), hint: 'Made from staff attendance and approved leave. A month you already worked on is never changed. You still mark salaries paid.' },
+        { name: 'auto_payroll_day', label: 'Make it on date', type: 'number', min: 1, max: 28, showIf: (v) => moduleOn('hr') && v.auto_payroll === 'true' },
+        { name: 'auto_substitute', label: 'Substitute teachers on leave approval', type: 'select', options: yesNo, showIf: () => moduleOn('timetable'), hint: 'When a teacher\'s leave is approved, each of their periods gets a free teacher (one who knows the class first). You can still change them in Substitute Teachers.' },
         { name: 'daily_summary', label: 'Evening summary to the principal', type: 'select', options: yesNo, hint: 'Attendance, classes not marked, staff away, fees collected, overdue fees and pending requests, as a notification to administrators.' },
         { name: 'daily_summary_hour', label: 'Send at (hour, 24h)', type: 'number', min: 12, max: 22, showIf: (v) => v.daily_summary === 'true' },
         { name: 'online_admission', label: 'Online admission form', type: 'select', options: yesNo, hint: 'Parents fill a form on the school\'s link; it comes into Inquiries as an admission inquiry.' },
@@ -60,26 +60,27 @@ export function AutomationSettings({ data, setData }) {
 /* ======================= Principal's summary (dashboard) ======================= */
 export function TodaySummary() {
   const nav = useNavigate();
+  const { moduleOn: on } = useAuth();
   const { data } = useFetch('/dashboard/summary');
   if (!data) return null;
   const a = data.attendance;
   const pct = a.marked ? Math.round(((a.present + a.late) * 100) / a.marked) : null;
   const waiting = [
-    [data.pending.staff_leaves, 'staff leave', '/app/hr/leaves'], [data.pending.student_leaves, 'student leave', '/app/attendance/leaves'],
-    [data.pending.document_requests, 'document request', '/app/certificates/requests'], [data.pending.new_inquiries, 'new inquiry', '/app/inquiries'],
-  ].filter((x) => x[0]);
+    [data.pending.staff_leaves, 'staff leave', '/app/hr/leaves', 'hr'], [data.pending.student_leaves, 'student leave', '/app/attendance/leaves', 'attendance'],
+    [data.pending.document_requests, 'document request', '/app/certificates/requests', 'certificates'], [data.pending.new_inquiries, 'new inquiry', '/app/inquiries', 'info'],
+  ].filter((x) => x[0] && on(x[3]));
   return (
     <div className="card mt">
       <div className="card-head"><h3 className="row"><Sun size={16} /> Today at school · {fmtDate(data.date)}</h3></div>
       <div className="card-pad" style={{ paddingTop: 4 }}>
         <>
           <div className="row wrap" style={{ gap: 18 }}>
-            <div><div className="tiny muted">Attendance</div>{data.closed ? <b>School closed</b> : <><b>{pct == null ? 'Not marked' : `${pct}% present`}</b> <span className="small muted">{a.marked}/{data.students} marked · {a.absent} absent · {a.on_leave} on leave</span></>}</div>
-            <div><div className="tiny muted">Staff away</div><b>{data.staff.away}</b> <span className="small muted">of {data.staff.total}</span></div>
-            <div><div className="tiny muted">Fees today</div><b>{inr(data.fees.collected)}</b> <span className="small muted">{data.fees.receipts} receipt(s)</span></div>
-            <div><div className="tiny muted">Overdue fees</div><b>{inr(data.fees.overdue)}</b> <span className="small muted">{data.fees.overdue_students} student(s)</span></div>
+            {on('attendance') && <div><div className="tiny muted">Attendance</div>{data.closed ? <b>School closed</b> : <><b>{pct == null ? 'Not marked' : `${pct}% present`}</b> <span className="small muted">{a.marked}/{data.students} marked · {a.absent} absent · {a.on_leave} on leave</span></>}</div>}
+            {on('hr') && <div><div className="tiny muted">Staff away</div><b>{data.staff.away}</b> <span className="small muted">of {data.staff.total}</span></div>}
+            {on('fees') && <><div><div className="tiny muted">Fees today</div><b>{inr(data.fees.collected)}</b> <span className="small muted">{data.fees.receipts} receipt(s)</span></div>
+            <div><div className="tiny muted">Overdue fees</div><b>{inr(data.fees.overdue)}</b> <span className="small muted">{data.fees.overdue_students} student(s)</span></div></>}
           </div>
-          {!data.closed && !!a.not_marked.length && <div className="notice warn small mt" style={{ cursor: 'pointer' }} onClick={() => nav('/app/attendance')}>Attendance not marked yet: {a.not_marked.map((x) => classLabel(x.course_name, x.section)).join(', ')}</div>}
+          {on('attendance') && !data.closed && !!a.not_marked.length && <div className="notice warn small mt" style={{ cursor: 'pointer' }} onClick={() => nav('/app/attendance')}>Attendance not marked yet: {a.not_marked.map((x) => classLabel(x.course_name, x.section)).join(', ')}</div>}
         </>
         {!!waiting.length && <div className="row wrap mt" style={{ gap: 8 }}><span className="small muted">Waiting for you:</span>{waiting.map(([n, l, to]) => <button key={l} className="btn btn-xs" onClick={() => nav(to)}>{n} {l}{n > 1 ? 's' : ''}</button>)}</div>}
       </div>

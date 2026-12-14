@@ -9,6 +9,43 @@ const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, '').replace(/^[0-9]+/,
 const mb = (b) => (b == null ? '—' : b > 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.round(b / 1024) + ' KB');
 const siteUrl = (code) => `/login?school=${code}`;
 
+/* ---------------- Modules of a school (what the school has bought) ---------------- */
+function ModulePicker({ value, onChange }) {
+  const [info, setInfo] = useState(null);
+  useEffect(() => { papi.get('/modules').then(setInfo).catch(toast.error); }, []);
+  if (!info) return <Loading />;
+  const optional = info.modules.filter((m) => !info.core.includes(m.key));
+  const full = value == null;
+  const chosen = new Set(full ? optional.map((m) => m.key) : value);
+  const toggle = (k) => {
+    const next = new Set(chosen);
+    if (next.has(k)) {
+      next.delete(k);
+      // a module that another chosen module needs stays
+      for (const [m, needs] of Object.entries(info.needs)) if (next.has(m) && needs.includes(k)) next.add(k);
+    } else { next.add(k); for (const n of info.needs[k] || []) next.add(n); }
+    onChange(optional.map((m) => m.key).filter((x) => next.has(x)));
+  };
+  const needsOf = (k) => Object.entries(info.needs).filter(([m, n]) => n.includes(k) && chosen.has(m)).map(([m]) => info.modules.find((x) => x.key === m)?.label);
+  return (
+    <div>
+      <div className="row wrap" style={{ gap: 6, marginBottom: 10 }}>
+        {Object.entries(info.packs).map(([k, p]) => <button type="button" key={k} className={`chip-btn ${(p.modules == null ? full : !full && p.modules.length === value.length && p.modules.every((x) => chosen.has(x))) ? 'active' : ''}`}
+          onClick={() => onChange(p.modules == null ? null : [...p.modules])}>{p.label}</button>)}
+      </div>
+      <div className="grid g2" style={{ gap: 4 }}>
+        {info.modules.filter((m) => info.core.includes(m.key)).map((m) => <label key={m.key} className="row small faint" style={{ gap: 8 }}><input type="checkbox" checked disabled /> {m.label} <span className="tiny">(always)</span></label>)}
+        {optional.map((m) => {
+          const needed = needsOf(m.key);
+          return <label key={m.key} className="row small" style={{ gap: 8, cursor: 'pointer' }} title={needed.length ? `Needed by ${needed.join(', ')}` : ''}>
+            <input type="checkbox" checked={chosen.has(m.key)} disabled={!!needed.length} onChange={() => toggle(m.key)} /> {m.label}{needed.length ? <span className="tiny faint"> (needed by {needed.join(', ')})</span> : null}</label>;
+        })}
+      </div>
+      <div className="tiny muted mt">{full ? 'Full system: every module, now and in future.' : `${value.length} of ${optional.length} modules. Menus, pages and data of other modules stay hidden and closed for this school; nothing is deleted, so a module can be given later.`}</div>
+    </div>
+  );
+}
+
 /* ---------------- Login ---------------- */
 export function SuperLogin() {
   const nav = useNavigate();
@@ -71,7 +108,7 @@ function Credentials({ data, onClose }) {
 }
 
 /* ---------------- Add / Edit school ---------------- */
-const EMPTY = { name: '', code: '', admin_name: '', admin_username: 'admin', admin_password: '', admin_email: '', plan: 'Standard', max_students: '', expires_at: '', custom_domain: '', contact_name: '', contact_email: '', contact_phone: '', notes: '', demo_data: false };
+const EMPTY = { modules: null, name: '', code: '', admin_name: '', admin_username: 'admin', admin_password: '', admin_email: '', plan: 'Standard', max_students: '', expires_at: '', custom_domain: '', contact_name: '', contact_email: '', contact_phone: '', notes: '', demo_data: false };
 
 function SchoolForm({ school, onClose, onSaved }) {
   const editing = !!school;
@@ -113,6 +150,9 @@ function SchoolForm({ school, onClose, onSaved }) {
         <Field label="Contact phone"><input className="input" value={v.contact_phone} onChange={set('contact_phone')} /></Field>
         <Field label="Contact email"><input className="input" value={v.contact_email} onChange={set('contact_email')} /></Field>
         <Field label="Notes"><input className="input" value={v.notes || ''} onChange={set('notes')} /></Field>
+        <Field wide label="Modules" hint="What this school has bought. Choose a ready-made set or tick the modules.">
+          <ModulePicker value={v.modules ?? null} onChange={(m) => setV((o) => ({ ...o, modules: m }))} />
+        </Field>
         {!editing && (
           <Field wide label="Starting data">
             <label className="row" style={{ cursor: 'pointer', gap: 10 }}>
@@ -186,7 +226,7 @@ export function SuperPanel() {
   const columns = [
     { key: 'name', label: 'School', render: (s) => <div><b>{s.name}</b><div className="tiny faint">code: <b>{s.code}</b>{s.custom_domain ? ` · ${s.custom_domain}` : ''}</div></div> },
     { key: 'status', label: 'Status', render: (s) => (s.status !== 'active' ? <Badge color="red">Suspended</Badge> : s.expired ? <Badge color="red">Expired</Badge> : <Badge color="green">Active</Badge>) },
-    { key: 'plan', label: 'Plan', render: (s) => <div>{s.plan || '—'}<div className="tiny faint">{s.expires_at ? 'till ' + fmtDate(s.expires_at) : 'no expiry'}</div></div> },
+    { key: 'plan', label: 'Plan', render: (s) => <div>{s.plan || '—'} <Badge plain color={s.modules ? 'orange' : 'green'}>{s.modules ? `${s.modules.length} modules` : 'Full'}</Badge><div className="tiny faint">{s.expires_at ? 'till ' + fmtDate(s.expires_at) : 'no expiry'}</div></div> },
     { key: 'students', label: 'Students', num: true, render: (s) => <span>{s.stats.students ?? '—'}{s.max_students ? <span className="faint"> / {s.max_students}</span> : ''}</span> },
     { key: 'staff', label: 'Staff', num: true, render: (s) => s.stats.staff ?? '—' },
     { key: 'size', label: 'Data', num: true, render: (s) => mb(s.stats.bytes) },

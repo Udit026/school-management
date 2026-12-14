@@ -14,29 +14,29 @@ const NAV = [
   { label: 'Dashboard', icon: LayoutDashboard, to: '/app', end: true },
   { section: 'My Portal', roles: ['student', 'parent'] },
   { label: 'My Profile & ID', icon: IdCard, to: '/app/my/profile', roles: ['student', 'parent'] },
-  { label: 'Time Table', icon: CalendarDays, to: '/app/my/timetable', roles: ['student', 'parent'] },
-  { label: 'Homework', icon: NotebookPen, to: '/app/my/homework', roles: ['student', 'parent'] },
-  { label: 'Exams & Admit Card', icon: FileText, to: '/app/my/exams', roles: ['student', 'parent'] },
+  { label: 'Time Table', icon: CalendarDays, to: '/app/my/timetable', feature: 'timetable', roles: ['student', 'parent'] },
+  { label: 'Homework', icon: NotebookPen, to: '/app/my/homework', feature: 'homework', roles: ['student', 'parent'] },
+  { label: 'Exams & Admit Card', icon: FileText, to: '/app/my/exams', feature: 'exams', roles: ['student', 'parent'] },
   { label: 'School Calendar', icon: CalendarRange, to: '/app/calendar', roles: ['student', 'parent'], module: 'calendar' },
-  { label: 'Attendance', icon: CalendarCheck, to: '/app/my/attendance', roles: ['student', 'parent'] },
-  { label: 'Fees', icon: Receipt, to: '/app/my/fees', roles: ['student', 'parent'] },
-  { label: 'Reports & Marks', icon: BarChart3, to: '/app/my/reports', roles: ['student', 'parent'] },
-  { label: 'Library', icon: Library, to: '/app/my/library', roles: ['student', 'parent'] },
-  { label: 'Book Shop', icon: ShoppingCart, to: '/app/my/shop', roles: ['student'] },
-  { label: 'Transport Pass', icon: Bus, to: '/app/my/transport', roles: ['student', 'parent'] },
-  { label: 'Certificates', icon: Award, to: '/app/my/certificates', roles: ['student', 'parent'] },
-  { label: 'Canteen Coupons', icon: Ticket, to: '/app/my/coupons', roles: ['student', 'parent'] },
-  { label: 'Leave Request', icon: CalendarX, to: '/app/my/leave', roles: ['student', 'parent'] },
-  { label: 'TC / Documents', icon: FileText, to: '/app/my/requests', roles: ['student', 'parent'] },
+  { label: 'Attendance', icon: CalendarCheck, to: '/app/my/attendance', feature: 'attendance', roles: ['student', 'parent'] },
+  { label: 'Fees', icon: Receipt, to: '/app/my/fees', feature: 'fees', roles: ['student', 'parent'] },
+  { label: 'Reports & Marks', icon: BarChart3, to: '/app/my/reports', feature: 'exams', roles: ['student', 'parent'] },
+  { label: 'Library', icon: Library, to: '/app/my/library', feature: 'library', roles: ['student', 'parent'] },
+  { label: 'Book Shop', icon: ShoppingCart, to: '/app/my/shop', feature: 'library', roles: ['student'] },
+  { label: 'Transport Pass', icon: Bus, to: '/app/my/transport', feature: 'transport', roles: ['student', 'parent'] },
+  { label: 'Certificates', icon: Award, to: '/app/my/certificates', feature: 'certificates', roles: ['student', 'parent'] },
+  { label: 'Canteen Coupons', icon: Ticket, to: '/app/my/coupons', feature: 'canteen', roles: ['student', 'parent'] },
+  { label: 'Leave Request', icon: CalendarX, to: '/app/my/leave', feature: 'attendance', roles: ['student', 'parent'] },
+  { label: 'TC / Documents', icon: FileText, to: '/app/my/requests', feature: 'certificates', roles: ['student', 'parent'] },
   { section: 'My Work', roles: ['teacher', 'accountant', 'librarian'] },
-  { label: 'My Time Table', icon: CalendarDays, to: '/app/my/timetable', roles: ['teacher'] },
-  { label: 'Leaves & Payslips', icon: Briefcase, to: '/app/my/staff', roles: ['teacher', 'accountant', 'librarian'] },
+  { label: 'My Time Table', icon: CalendarDays, to: '/app/my/timetable', feature: 'timetable', roles: ['teacher'] },
+  { label: 'Leaves & Payslips', icon: Briefcase, to: '/app/my/staff', feature: 'hr', roles: ['teacher', 'accountant', 'librarian'] },
 
   { section: 'Academics', staff: true },
   { label: 'Students', icon: Users, module: 'students', staff: true, children: [
     { label: 'All Students', to: '/app/students', end: true }, { label: 'New Admission', to: '/app/students/new', edit: true }, { label: 'Import from Excel', to: '/app/students/import', edit: true }] },
   { label: 'Classes & Sections', icon: BookOpen, module: 'info', staff: true, children: [
-    { label: 'Courses / Classes', to: '/app/courses' }, { label: 'Sections', to: '/app/sections' }, { label: 'Subjects', to: '/app/subjects' }, { label: 'Syllabus', to: '/app/syllabus' }, { label: 'Fee Structure', to: '/app/fee-structure' }] },
+    { label: 'Courses / Classes', to: '/app/courses' }, { label: 'Sections', to: '/app/sections' }, { label: 'Subjects', to: '/app/subjects' }, { label: 'Syllabus', to: '/app/syllabus' }, { label: 'Fee Structure', to: '/app/fee-structure', feature: 'fees' }] },
   { label: 'Time Table', icon: CalendarDays, module: 'timetable', staff: true, children: [
     { label: 'Time Table', to: '/app/timetable', end: true }, { label: 'Substitute Teachers', to: '/app/timetable/substitutions' }] },
   { label: 'School Calendar', icon: CalendarRange, to: '/app/calendar', module: 'calendar', staff: true },
@@ -96,7 +96,8 @@ export function mapLink(link) {
 
 function NavGroup({ item, can, role }) {
   const loc = useLocation();
-  const kids = item.children.filter((c) => (!c.edit || can(item.module, true)) && (!c.admin || role === 'admin'));
+  const { moduleOn } = useAuth();
+  const kids = item.children.filter((c) => (!c.edit || can(item.module, true)) && (!c.admin || role === 'admin') && (!c.feature || moduleOn(c.feature)));
   const activeKid = kids.some((c) => loc.pathname.startsWith(c.to));
   const [open, setOpen] = useState(activeKid);
   useEffect(() => { if (activeKid) setOpen(true); }, [activeKid]);
@@ -112,7 +113,7 @@ function NavGroup({ item, can, role }) {
 }
 
 export default function Layout() {
-  const { user, me, logout, can, refresh } = useAuth();
+  const { user, me, logout, can, refresh, moduleOn } = useAuth();
   const { school } = useSchool();
   const nav = useNavigate();
   const loc = useLocation();
@@ -136,6 +137,7 @@ export default function Layout() {
       if (n.staff && !isStaff) return false;
       if (n.module && !can(n.module)) return false;
       if (n.edit && !can(n.module, true)) return false;
+      if (n.feature && !moduleOn(n.feature)) return false;
       return true;
     });
     // drop empty sections
@@ -150,7 +152,7 @@ export default function Layout() {
     }
   };
 
-  const allLinks = items.flatMap((n) => (n.children ? n.children.filter((c) => (!c.admin || user.role === 'admin') && (!c.edit || can(n.module, true))).map((c) => ({ ...c, label: `${n.label} › ${c.label}` })) : n.to ? [n] : []));
+  const allLinks = items.flatMap((n) => (n.children ? n.children.filter((c) => (!c.admin || user.role === 'admin') && (!c.edit || can(n.module, true)) && (!c.feature || moduleOn(c.feature))).map((c) => ({ ...c, label: `${n.label} › ${c.label}` })) : n.to ? [n] : []));
   const jumpResults = jump ? allLinks.filter((l) => l.label.toLowerCase().includes(jump.toLowerCase())).slice(0, 8) : [];
 
   const roleLabel = { admin: 'Administrator', teacher: 'Teacher', accountant: 'Accounts', librarian: 'Library Admin', student: 'Student', parent: 'Parent' }[user.role];

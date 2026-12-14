@@ -79,6 +79,8 @@ r.get('/:id', perm('students'), async (req, res, next) => {
 });
 
 async function generateInvoicesForStudent(client, studentId, courseId, academicYear) {
+  // a school without the Fees module gets no invoices
+  { const t = require('../db').tenant(); if (t && !require('../modules').moduleOn('fees', t.modules)) return 0; }
   const structures = (await client.query('SELECT * FROM fee_structures WHERE course_id=$1', [courseId])).rows;
   let created = 0;
   const due = new Date(); due.setDate(due.getDate() + 10);

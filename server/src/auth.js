@@ -44,6 +44,9 @@ async function authRequired(req, res, next) {
 
 async function can(user, module, edit = false) {
   if (!user) return false;
+  // a module the school has not bought is closed for everyone, the administrator too
+  const t = tenant();
+  if (t && !require('./modules').moduleOn(module, t.modules)) return false;
   if (user.role === 'admin') return true;
   const map = await getPermMap();
   const p = map[user.role] && map[user.role][module];

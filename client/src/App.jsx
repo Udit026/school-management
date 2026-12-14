@@ -41,8 +41,11 @@ function NoAccess() {
   return <div className="card card-pad center" style={{ maxWidth: 520, margin: '80px auto' }}><ShieldAlert size={44} color="var(--danger)" /><h2>No access</h2><p className="muted">This account cannot use the portal. Please contact the school administrator.</p><button className="btn btn-primary" onClick={() => { logout(); location.href = '/login'; }}>Logout</button></div>;
 }
 
-function Guard({ module, edit, roles, children }) {
-  const { can, user } = useAuth();
+function Guard({ module, edit, roles, feature, children }) {
+  const { can, user, moduleOn } = useAuth();
+  if ((module && !moduleOn(module)) || (feature && !moduleOn(feature))) {
+    return <div className="card card-pad center" style={{ maxWidth: 520, margin: '40px auto' }}><ShieldAlert size={44} color="var(--muted)" /><h2>Not in your plan</h2><p className="muted">This module is not part of your school's plan. Please contact the school administrator.</p></div>;
+  }
   if ((module && !can(module, edit)) || (roles && !roles.includes(user.role))) {
     return <div className="card card-pad center" style={{ maxWidth: 520, margin: '40px auto' }}><ShieldAlert size={44} color="var(--danger)" /><h2>Access denied</h2><p className="muted">Your role ({user.role}) does not have permission to {edit ? 'edit' : 'view'} this module. Contact the administrator.</p></div>;
   }
@@ -50,7 +53,7 @@ function Guard({ module, edit, roles, children }) {
 }
 
 const G = (module, el, edit) => <Guard module={module} edit={edit}>{el}</Guard>;
-const R = (roles, el) => <Guard roles={roles}>{el}</Guard>;
+const R = (roles, el, feature) => <Guard roles={roles} feature={feature}>{el}</Guard>;
 const SP = ['student', 'parent'];
 
 export default function App() {
@@ -76,7 +79,7 @@ export default function App() {
           <Route path="sections" element={G('info', <Sections />)} />
           <Route path="subjects" element={G('info', <Subjects />)} />
           <Route path="syllabus" element={G('info', <Syllabus />)} />
-          <Route path="fee-structure" element={G('info', <FeeStructure />)} />
+          <Route path="fee-structure" element={<Guard module="info" feature="fees"><FeeStructure /></Guard>} />
           <Route path="school-profile" element={G('info', <SchoolProfilePage />, true)} />
           <Route path="inquiries" element={G('info', <Inquiries />)} />
           <Route path="notices" element={G('communication', <Notices />)} />
@@ -141,20 +144,20 @@ export default function App() {
           <Route path="system/audit" element={R(['admin'], <AuditLog />)} />
           {/* Self-service */}
           <Route path="my/profile" element={R(SP, <StudentProfile self />)} />
-          <Route path="my/timetable" element={R([...SP, 'teacher'], <MyTimetable />)} />
-          <Route path="my/attendance" element={R(SP, <MyAttendance />)} />
-          <Route path="my/homework" element={R(SP, <MyHomework />)} />
-          <Route path="my/exams" element={R(SP, <MyExams />)} />
-          <Route path="my/fees" element={R(SP, <MyFees />)} />
-          <Route path="my/reports" element={R(SP, <MyReports />)} />
-          <Route path="my/library" element={R(SP, <MyLibrary />)} />
-          <Route path="my/shop" element={R(['student'], <MyShop />)} />
-          <Route path="my/transport" element={R(SP, <MyTransport />)} />
-          <Route path="my/certificates" element={R(SP, <MyCertificates />)} />
-          <Route path="my/coupons" element={R(SP, <MyCoupons />)} />
-          <Route path="my/leave" element={R(SP, <MyLeave />)} />
-          <Route path="my/requests" element={R(SP, <MyRequests />)} />
-          <Route path="my/staff" element={R(['teacher', 'accountant', 'librarian'], <MyStaff />)} />
+          <Route path="my/timetable" element={R([...SP, 'teacher'], <MyTimetable />, 'timetable')} />
+          <Route path="my/attendance" element={R(SP, <MyAttendance />, 'attendance')} />
+          <Route path="my/homework" element={R(SP, <MyHomework />, 'homework')} />
+          <Route path="my/exams" element={R(SP, <MyExams />, 'exams')} />
+          <Route path="my/fees" element={R(SP, <MyFees />, 'fees')} />
+          <Route path="my/reports" element={R(SP, <MyReports />, 'exams')} />
+          <Route path="my/library" element={R(SP, <MyLibrary />, 'library')} />
+          <Route path="my/shop" element={R(['student'], <MyShop />, 'library')} />
+          <Route path="my/transport" element={R(SP, <MyTransport />, 'transport')} />
+          <Route path="my/certificates" element={R(SP, <MyCertificates />, 'certificates')} />
+          <Route path="my/coupons" element={R(SP, <MyCoupons />, 'canteen')} />
+          <Route path="my/leave" element={R(SP, <MyLeave />, 'attendance')} />
+          <Route path="my/requests" element={R(SP, <MyRequests />, 'certificates')} />
+          <Route path="my/staff" element={R(['teacher', 'accountant', 'librarian'], <MyStaff />, 'hr')} />
           <Route path="*" element={<div className="card card-pad center"><h2>Page not found</h2></div>} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />

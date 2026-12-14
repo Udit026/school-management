@@ -56,6 +56,7 @@ function Upcoming({ list }) {
 
 function StudentDash({ d }) {
   const nav = useNavigate();
+  const { moduleOn: on } = useAuth();
   const s = d.student;
   if (!s) return <Empty text="No student linked to this account" />;
   return (
@@ -66,14 +67,14 @@ function StudentDash({ d }) {
         <Link to="/app/my/profile" className="btn">View ID Card</Link>
       </div>
       <div className="grid g4">
-        <Stat icon={CalendarCheck} label="Attendance" value={`${d.attendance.percentage}%`} hint={`${d.attendance.present + d.attendance.late}/${d.attendance.total} days`} tone={d.attendance.percentage >= 75 ? 'success' : 'danger'} onClick={() => nav('/app/my/attendance')} />
-        <Stat icon={Wallet} label="Fee Dues" value={inr(d.dues.fees)} hint={`Paid ${inr(d.dues.fee_paid)}`} tone={d.dues.fees > 0 ? 'warning' : 'success'} onClick={() => nav('/app/my/fees')} />
-        <Stat icon={Library} label="Books Issued" value={d.issues.length} hint={d.dues.library ? `Fine ${inr(d.dues.library)}` : 'No fines'} tone="info" onClick={() => nav('/app/my/library')} />
-        <Stat icon={Ticket} label="Canteen Coupons" value={d.coupons} hint="Unused coupons" tone="accent" onClick={() => nav('/app/my/coupons')} />
+        {on('attendance') && <Stat icon={CalendarCheck} label="Attendance" value={`${d.attendance.percentage}%`} hint={`${d.attendance.present + d.attendance.late}/${d.attendance.total} days`} tone={d.attendance.percentage >= 75 ? 'success' : 'danger'} onClick={() => nav('/app/my/attendance')} />}
+        {on('fees') && <Stat icon={Wallet} label="Fee Dues" value={inr(d.dues.fees)} hint={`Paid ${inr(d.dues.fee_paid)}`} tone={d.dues.fees > 0 ? 'warning' : 'success'} onClick={() => nav('/app/my/fees')} />}
+        {on('library') && <Stat icon={Library} label="Books Issued" value={d.issues.length} hint={d.dues.library ? `Fine ${inr(d.dues.library)}` : 'No fines'} tone="info" onClick={() => nav('/app/my/library')} />}
+        {on('canteen') && <Stat icon={Ticket} label="Canteen Coupons" value={d.coupons} hint="Unused coupons" tone="accent" onClick={() => nav('/app/my/coupons')} />}
       </div>
       <div className="grid g2 mt">
-        <TodayTable rows={d.today} />
-        <div className="card">
+        {on('timetable') && <TodayTable rows={d.today} />}
+        {on('exams') && <div className="card">
           <div className="card-head"><h3>Recent Marks</h3><Link to="/app/my/reports" className="small">All reports →</Link></div>
           <div className="card-body">
             {d.recentMarks.map((m, i) => (
@@ -82,21 +83,21 @@ function StudentDash({ d }) {
             ))}
             {!d.recentMarks.length && <Empty text="No marks yet" />}
           </div>
-        </div>
+        </div>}
       </div>
       <div className="grid g2 mt">
-        <div className="card">
+        {on('homework') && <div className="card">
           <div className="card-head"><h3 className="row"><NotebookPen size={16} /> Homework</h3><Link to="/app/my/homework" className="small">All homework →</Link></div>
           {d.homework?.length ? <table className="table"><tbody>{d.homework.map((h) => <tr key={h.id}><td><b className="small">{h.title}</b><div className="tiny faint">{h.subject_name || 'General'}</div></td><td className="small nowrap">due {fmtDate(h.due_date)}</td><td>{h.my_status ? <Badge color={h.my_status === 'Done' ? 'green' : h.my_status === 'Not Done' ? 'red' : 'amber'}>{h.my_status}</Badge> : null}</td></tr>)}</tbody></table> : <Empty text="No homework due" />}
-        </div>
-        <Upcoming list={d.upcoming} />
+        </div>}
+        {on('calendar') && <Upcoming list={d.upcoming} />}
       </div>
       <div className="grid g2 mt">
-        <div className="card">
+        {on('fees') && <div className="card">
           <div className="card-head"><h3>Pending Fees</h3><Link to="/app/my/fees" className="small">View all →</Link></div>
           {d.upcomingFees.length ? <table className="table"><tbody>{d.upcomingFees.map((i) => <tr key={i.id}><td>{i.description}<div className="tiny faint">Due {fmtDate(i.due_date)}</div></td><td><Badge>{i.overdue ? 'Overdue' : i.status}</Badge></td><td className="num bold">{inr(i.balance)}</td></tr>)}</tbody></table> : <Empty text="No pending fees 🎉" />}
-        </div>
-        <Notices list={d.notices} />
+        </div>}
+        {on('communication') && <Notices list={d.notices} />}
       </div>
     </>
   );
@@ -104,16 +105,17 @@ function StudentDash({ d }) {
 
 function TeacherDash({ d }) {
   const nav = useNavigate();
+  const { moduleOn: on } = useAuth();
   return (
     <>
       <div className="grid g4">
-        <Stat icon={Clock} label="Classes Today" value={d.today.length} tone="primary" onClick={() => nav('/app/my/timetable')} />
+        {on('timetable') && <Stat icon={Clock} label="Classes Today" value={d.today.length} tone="primary" onClick={() => nav('/app/my/timetable')} />}
         <Stat icon={Users} label="My Classes" value={d.myClasses.length} hint={`${d.myClasses.reduce((a, c) => a + c.students, 0)} students`} tone="info" />
-        <Stat icon={HelpCircle} label="Open Questions" value={d.openQuestions} tone="warning" onClick={() => nav('/app/comm/qa')} />
-        <Stat icon={CalendarCheck} label="Attendance Pending" value={d.myClasses.filter((c) => !c.marked_today).length} hint="classes not marked today" tone="danger" onClick={() => nav('/app/attendance')} />
+        {on('communication') && <Stat icon={HelpCircle} label="Open Questions" value={d.openQuestions} tone="warning" onClick={() => nav('/app/comm/qa')} />}
+        {on('attendance') && <Stat icon={CalendarCheck} label="Attendance Pending" value={d.myClasses.filter((c) => !c.marked_today).length} hint="classes not marked today" tone="danger" onClick={() => nav('/app/attendance')} />}
       </div>
       <div className="grid g-2-1 mt">
-        <TodayTable rows={d.today} showClass />
+        {on('timetable') && <TodayTable rows={d.today} showClass />}
         <div className="card">
           <div className="card-head"><h3>My Classes</h3></div>
           <div className="card-body" style={{ paddingTop: 4 }}>
@@ -136,15 +138,15 @@ function TeacherDash({ d }) {
         </div>
       )}
       <div className="grid g2 mt">
-        <Upcoming list={d.upcoming} />
-        <div className="card"><div className="card-head"><h3 className="row"><NotebookPen size={16} /> Homework</h3><Link to="/app/homework" className="small">Give homework →</Link></div>
-          <div className="card-pad small muted">Give homework to your classes and tick who did it; parents are told.</div></div>
+        {on('calendar') && <Upcoming list={d.upcoming} />}
+        {on('homework') && <div className="card"><div className="card-head"><h3 className="row"><NotebookPen size={16} /> Homework</h3><Link to="/app/homework" className="small">Give homework →</Link></div>
+          <div className="card-pad small muted">Give homework to your classes and tick who did it; parents are told.</div></div>}
       </div>
       <div className="grid g2 mt">
-        <div className="card"><div className="card-head"><h3>My Leave Requests</h3><Link to="/app/my/staff" className="small">Apply →</Link></div>
+        {on('hr') && <div className="card"><div className="card-head"><h3>My Leave Requests</h3><Link to="/app/my/staff" className="small">Apply →</Link></div>
           {d.myLeaves.length ? <table className="table"><tbody>{d.myLeaves.map((l) => <tr key={l.id}><td>{l.leave_type}<div className="tiny faint">{fmtDate(l.start_date)} – {fmtDate(l.end_date)}</div></td><td>{l.days} d</td><td><Badge>{l.status}</Badge></td></tr>)}</tbody></table> : <Empty text="No leave requests" />}
-        </div>
-        <Notices list={d.notices} />
+        </div>}
+        {on('communication') && <Notices list={d.notices} />}
       </div>
     </>
   );
@@ -152,19 +154,20 @@ function TeacherDash({ d }) {
 
 function AdminDash({ d, role }) {
   const nav = useNavigate();
+  const { moduleOn: on } = useAuth();
   const c = d.counts || {};
   const attPct = d.attendanceToday?.marked ? Math.round((d.attendanceToday.present / d.attendanceToday.marked) * 100) : null;
   return (
     <>
       <div className="grid g4">
         {c.students != null && <Stat icon={Users} label="Active Students" value={c.students} hint={`${c.courses} classes · ${c.sections} sections`} tone="primary" onClick={() => nav('/app/students')} />}
-        {role === 'admin' && <Stat icon={Briefcase} label="Faculty & Staff" value={c.staff} hint={`${c.pending_leaves} leave requests`} tone="info" onClick={() => nav('/app/hr/staff')} />}
+        {role === 'admin' && on('hr') && <Stat icon={Briefcase} label="Faculty & Staff" value={c.staff} hint={`${c.pending_leaves} leave requests`} tone="info" onClick={() => nav('/app/hr/staff')} />}
         {d.fees && <Stat icon={Wallet} label="Fees This Month" value={inrShort(d.fees.this_month)} hint={`Today ${inr(d.fees.today)}`} tone="success" onClick={() => nav('/app/fees/reports')} />}
         {d.fees && <Stat icon={TriangleAlert} label="Pending Fees" value={inrShort(d.fees.pending)} hint={`Overdue ${inrShort(d.fees.overdue)}`} tone="danger" onClick={() => nav('/app/fees/invoices')} />}
-        {role === 'admin' && <Stat icon={CalendarCheck} label="Today's Attendance" value={attPct == null ? 'Not marked' : `${attPct}%`} hint={d.attendanceToday?.marked ? `${d.attendanceToday.present}/${d.attendanceToday.marked} present` : 'Mark from Attendance'} tone="accent" onClick={() => nav('/app/attendance/reports')} />}
+        {role === 'admin' && on('attendance') && <Stat icon={CalendarCheck} label="Today's Attendance" value={attPct == null ? 'Not marked' : `${attPct}%`} hint={d.attendanceToday?.marked ? `${d.attendanceToday.present}/${d.attendanceToday.marked} present` : 'Mark from Attendance'} tone="accent" onClick={() => nav('/app/attendance/reports')} />}
         {d.library && <Stat icon={BookMarked} label="Books Issued" value={d.library.issued} hint={`${d.library.overdue} overdue`} tone="warning" onClick={() => nav('/app/library/circulation')} />}
         {role === 'admin' && <Stat icon={Mail} label="New Inquiries" value={c.new_inquiries} hint="waiting for a response" tone="primary" onClick={() => nav('/app/inquiries')} />}
-        {c.low_stock != null && (role === 'admin' || role === 'accountant' || role === 'librarian') && <Stat icon={Package} label="Low Stock Items" value={c.low_stock} tone="danger" onClick={() => nav('/app/inventory')} />}
+        {c.low_stock != null && on('inventory') && (role === 'admin' || role === 'accountant' || role === 'librarian') && <Stat icon={Package} label="Low Stock Items" value={c.low_stock} tone="danger" onClick={() => nav('/app/inventory')} />}
         {role === 'librarian' && d.library && <Stat icon={Library} label="Library Titles" value={d.library.titles} hint={`${d.library.copies} copies`} tone="info" onClick={() => nav('/app/library/books')} />}
         {role === 'librarian' && d.library && <Stat icon={Receipt} label="Pending Shop Orders" value={d.library.pending_orders} tone="accent" onClick={() => nav('/app/library/orders')} />}
         {d.canteen && <Stat icon={CircleDollarSign} label="Canteen Today" value={inr(d.canteen.today)} hint={`${d.canteen.receipts} receipts`} tone="accent" onClick={() => nav('/app/canteen')} />}
@@ -203,7 +206,7 @@ function AdminDash({ d, role }) {
 
       {role === 'admin' && (
         <div className="grid g2 mt">
-          <div className="card">
+          {on('attendance') && <div className="card">
             <div className="card-head"><h3>Attendance — last 3 weeks</h3></div>
             <div className="card-body" style={{ height: 260 }}>
               <ResponsiveContainer>
@@ -217,7 +220,7 @@ function AdminDash({ d, role }) {
                 </AreaChart>
               </ResponsiveContainer>
             </div>
-          </div>
+          </div>}
           <div className="card">
             <div className="card-head"><h3>Class Strength</h3></div>
             <div className="card-body" style={{ height: 260 }}>
@@ -251,8 +254,8 @@ function AdminDash({ d, role }) {
             <table className="table"><tbody>{d.overdueList.map((i) => <tr key={i.id}><td><div className="bold small">{i.title}</div><div className="tiny faint">{i.borrower_name}</div></td><td className="small">Due {fmtDate(i.due_date)}</td><td className="num" style={{ color: 'var(--danger)' }}>{inr(i.current_fine)}</td></tr>)}</tbody></table>
           </div>
         )}
-        <Upcoming list={d.upcoming} />
-        <Notices list={d.notices} />
+        {on('calendar') && <Upcoming list={d.upcoming} />}
+        {on('communication') && <Notices list={d.notices} />}
       </div>
     </>
   );

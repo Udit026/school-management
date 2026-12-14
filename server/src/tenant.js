@@ -54,8 +54,8 @@ async function tenantMiddleware(req, res, next) {
     }
     if (row.status !== 'active') return res.status(403).json({ error: 'This school account is suspended. Please contact support.', code: 'SCHOOL_SUSPENDED' });
     if (row.expires_at && new Date(row.expires_at + 'T23:59:59') < new Date()) return res.status(403).json({ error: 'This school subscription has expired. Please contact support.', code: 'SCHOOL_EXPIRED' });
-    req.school = { id: row.id, code: row.code, name: row.name, schema: row.schema_name, max_students: row.max_students };
-    runInSchool({ schema: row.schema_name, code: row.code, name: row.name }, () => next());
+    req.school = { id: row.id, code: row.code, name: row.name, schema: row.schema_name, max_students: row.max_students, modules: row.modules || null };
+    runInSchool({ schema: row.schema_name, code: row.code, name: row.name, modules: row.modules || null }, () => next());
   } catch (e) { next(e); }
 }
 

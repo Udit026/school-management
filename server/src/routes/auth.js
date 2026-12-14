@@ -34,8 +34,10 @@ r.get('/me', authRequired, async (req, res, next) => {
     const u = req.user;
     const map = await getPermMap();
     const permissions = {};
+    const { moduleOn, enabledModules } = require('../modules');
     for (const m of MODULES) {
-      if (u.role === 'admin') permissions[m.key] = { view: true, edit: true };
+      if (!moduleOn(m.key, req.school.modules)) permissions[m.key] = { view: false, edit: false };
+      else if (u.role === 'admin') permissions[m.key] = { view: true, edit: true };
       else permissions[m.key] = (map[u.role] && map[u.role][m.key]) || { view: false, edit: false };
     }
     let student = null, staff = null, children = [];
@@ -44,7 +46,7 @@ r.get('/me', authRequired, async (req, res, next) => {
     if (['teacher', 'accountant', 'librarian', 'admin'].includes(u.role)) staff = await one('SELECT id, staff_no, first_name, last_name, designation, department FROM staff WHERE user_id=$1', [u.id]);
     const unread = await one('SELECT COUNT(*) AS n FROM notifications WHERE user_id=$1 AND NOT is_read', [u.id]);
     const unreadMsg = await one('SELECT COUNT(*) AS n FROM messages WHERE to_user=$1 AND NOT is_read', [u.id]);
-    res.json({ school: { code: req.school.code, name: req.school.name, academic_year: await currentAcademicYear() }, user: u, permissions, student, staff, children, unread: unread.n, unread_messages: unreadMsg.n });
+    res.json({ school: { code: req.school.code, name: req.school.name, academic_year: await currentAcademicYear(), modules: enabledModules(req.school.modules), full: !req.school.modules }, user: u, permissions, student, staff, children, unread: unread.n, unread_messages: unreadMsg.n });
   } catch (e) { next(e); }
 });
 

@@ -99,14 +99,24 @@ r.put('/schools/:id', async (req, res, next) => {
     const s = await getSchool(req.params.id);
     if (!s) return bad(res, 'School not found', 404);
     const b = req.body || {};
+    const mods = 'modules' in b ? require('../modules').normalizeModules(b.modules) : undefined; // checked before anything is saved
     const dom = b.custom_domain ? String(b.custom_domain).trim().toLowerCase() : null;
     if (dom && (await pone('SELECT 1 FROM platform.schools WHERE custom_domain=$1 AND id<>$2', [dom, s.id]))) return bad(res, 'This domain is already used by another school');
     const u = await pone(`UPDATE platform.schools SET name=COALESCE($1,name), plan=$2, max_students=$3, expires_at=$4, custom_domain=$5, contact_name=$6, contact_email=$7, contact_phone=$8, notes=$9 WHERE id=$10 RETURNING *`,
       [b.name ? String(b.name).trim() : null, b.plan || null, b.max_students ? +b.max_students : null, b.expires_at || null, dom, b.contact_name || null, b.contact_email || null, b.contact_phone || null, b.notes || null, s.id]);
     if (b.name) await pquery(`UPDATE ${qi(s.schema_name)}.school_info SET name=$1 WHERE id=1`, [String(b.name).trim()]).catch(() => {});
+    // modules change only when they are sent
+    let row = u;
+    if (mods !== undefined) row = await pone('UPDATE platform.schools SET modules=$1 WHERE id=$2 RETURNING *', [mods, s.id]);
     clearSchoolCache();
-    res.json(withState(u));
+    res.json(withState(row));
   } catch (e) { next(e); }
+});
+
+// the modules a school can be given, and ready-made sets
+r.get('/modules', (req, res) => {
+  const { CORE, NEEDS, PACKS } = require('../modules');
+  res.json({ modules: require('../permissions').MODULES, core: CORE, needs: NEEDS, packs: PACKS });
 });
 
 r.post('/schools/:id/status', async (req, res, next) => {

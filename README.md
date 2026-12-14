@@ -206,6 +206,17 @@ Plus: role-based dashboards with charts, notifications, dark mode, mobile-respon
 
 Monthly / quarterly fee invoices now carry the month in their name, so "Generate invoices" works every month.
 
+## Modules per school (what a school has bought)
+
+Super Admin → Schools → Add / Edit → **Modules**. Choose "Full system" (the default, and what every school made
+before this feature has) or tick only the modules the school pays for, e.g. **Fees only**. Ready-made sets: Full,
+Fees only, Academic, Office. Dashboard, Classes & Sections, Students and System Management are always on.
+The Time Table needs HR (teachers live in HR → Faculty / Staff), so it brings HR with it.
+
+For a module the school does not have: its menu, pages, dashboard cards, portal pages and API are closed for
+everyone, the school's administrator too (the API answers 403 `MODULE_OFF`). Nothing is deleted: giving the module
+later opens it again with its data. Without Fees, admissions make no invoices and the fee options are hidden.
+
 ## Automation (version 4)
 
 Everything here is **off** until the school switches it on in System Management → Settings → Automation.
@@ -232,6 +243,7 @@ With the server running:
 npm test            # 95 end-to-end API tests for every module & workflow incl. sections and data-safety rules (demo school)
 npm run test:multi  # 27 multi-school tests: isolation, tokens, plan limits, suspend, backups
 npm run test:features # 39 tests: calendar, homework, substitutes, datesheet / admit card / report card, grading, concessions, late fee, import
+npm run test:modules # 12 tests: modules per school (fees-only school, closed modules, giving them back)
 npm run test:automation # 36 tests: automatic invoices / payroll / summary / substitutes, time table generator, online admission, leave & document requests, audit log
 npm run db:init   # reset demo data afterwards (run it before each suite)
 ```
