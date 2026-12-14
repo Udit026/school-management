@@ -232,7 +232,7 @@ With the server running:
 npm test            # 95 end-to-end API tests for every module & workflow incl. sections and data-safety rules (demo school)
 npm run test:multi  # 27 multi-school tests: isolation, tokens, plan limits, suspend, backups
 npm run test:features # 39 tests: calendar, homework, substitutes, datesheet / admit card / report card, grading, concessions, late fee, import
-npm run test:automation # 35 tests: automatic invoices / payroll / summary / substitutes, time table generator, online admission, leave & document requests, audit log
+npm run test:automation # 36 tests: automatic invoices / payroll / summary / substitutes, time table generator, online admission, leave & document requests, audit log
 npm run db:init   # reset demo data afterwards (run it before each suite)
 ```
 

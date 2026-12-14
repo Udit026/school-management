@@ -331,6 +331,15 @@ async function nextWorkDay(n = 1) {
     ok(s.online_admission === 'true', 'settings lost');
   });
 
+  console.log('Receipts at the same moment');
+  await t('five fee payments at the same moment get five different receipt numbers', async () => {
+    const open = (await call('accountant', 'GET', `/fees/student/${me.id}`)).invoices.filter((i) => ['Unpaid', 'Partial'].includes(i.status) && +i.amount - +(i.paid_amount || 0) >= 5);
+    ok(open.length, 'no open invoice');
+    const rs = await Promise.all([1, 2, 3, 4, 5].map(() => call('accountant', 'POST', '/fees/collect', { student_id: me.id, allocations: [{ invoice_id: open[0].id, amount: 1 }], payment_mode: 'Cash' })));
+    const nos = rs.map((x) => x.receipt_no);
+    ok(new Set(nos).size === 5, 'numbers: ' + nos.join(', '));
+  });
+
   // switch everything off again so the demo school is as before
   await call('admin', 'PUT', '/system/settings', { auto_invoices: false, auto_payroll: false, daily_summary: false, online_admission: false, auto_substitute: false }).catch(() => {});
   console.log(`\n${pass} passed, ${fail} failed`);

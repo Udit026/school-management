@@ -10,6 +10,9 @@ const nextCode = async (table, col, prefix, width = 5, client) => {
   const sql = `SELECT COALESCE(MAX(CAST(SUBSTRING(${col} FROM ${prefix.length + 1}) AS BIGINT)), 0) + 1 AS n
                FROM ${table} WHERE ${col} ~ $1`;
   const params = ['^' + prefix.replace(/[^A-Za-z0-9]/g, (ch) => '\\' + ch) + '[0-9]+$'];
+  // inside a transaction: one number series at a time, so two receipts made at the same moment never get the same number
+  // (the lock is held until the transaction ends)
+  if (client) await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`${table}.${col}`]);
   const r = client ? (await client.query(sql, params)).rows[0] : await one(sql, params);
   return prefix + String(r.n).padStart(width, '0');
 };
