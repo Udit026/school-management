@@ -8,6 +8,7 @@ import { DataTable, SearchBox } from '../lib/DataTable';
 import { LookupSelect, FormFields, validate } from '../lib/Form';
 import { Badge, Empty, Loading, Modal, PageHeader, Pills, Stat, Tabs, toast, useFetch, confirmDialog, useDebounce, clearLookupCache } from '../lib/ui';
 import { TransportPass } from '../components/Printables';
+import { useBulkDelete, oneByOne } from '../lib/bulk';
 
 const COLORS = ['#6366f1', '#06b6d4', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#14b8a6', '#64748b'];
 const tip = { contentStyle: { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, fontSize: 12.5 } };
@@ -142,11 +143,15 @@ export function LibraryPurchases() {
   const [f, setF] = useState(null);
   const fields = [{ name: 'book_id', label: 'Book', type: 'lookup', lookup: 'books', required: true, full: true }, { name: 'vendor', label: 'Vendor' }, { name: 'invoice_no', label: 'Invoice no' }, { name: 'quantity', label: 'Quantity', type: 'number', required: true }, { name: 'unit_price', label: 'Unit price', type: 'number', required: true }, { name: 'purchase_date', label: 'Date', type: 'date' }];
   const save = async () => { const e = validate(fields, f); if (e) return toast.error(e); try { await api.post('/library/purchases', f); toast.success('Purchase recorded & stock updated'); setF(null); clearLookupCache(); reload(); } catch (er) { toast.error(er); } };
-  const del = async (r) => { if (!(await confirmDialog('Delete this purchase? Stock will be reduced.'))) return; await api.del('/library/purchases/' + r.id); reload(); };
+  const del = async (r) => { if (!(await confirmDialog('Delete this purchase? Stock will be reduced.'))) return; try { await api.del('/library/purchases/' + r.id); reload(); } catch (e) { toast.error(e); } };
+  const bulk = useBulkDelete({ title: 'Purchase', total: data?.length ?? 0, remove: oneByOne((id) => '/library/purchases/' + id), allIds: async () => data || [], reload, label: (r) => `${r.title} (${r.quantity})` });
   return (
     <>
       <PageHeader title="Book Purchases" subtitle="Purchases automatically increase book stock.">{can('library', true) && <button className="btn btn-primary" onClick={() => setF({ purchase_date: today(), quantity: 1 })}><Plus size={16} /> Record Purchase</button>}</PageHeader>
-      <DataTable loading={loading} rows={data} columns={[{ label: 'Date', render: (r) => fmtDate(r.purchase_date) }, { label: 'Book', render: (r) => <><b>{r.title}</b><div className="tiny faint">{r.accession_no}</div></> }, { label: 'Vendor', key: 'vendor' }, { label: 'Invoice', key: 'invoice_no' }, { label: 'Qty', key: 'quantity', num: true }, { label: 'Unit', num: true, render: (r) => inr(r.unit_price) }, { label: 'Total', num: true, render: (r) => <b>{inr(r.total)}</b> }]}
+      {can('library', true) && bulk.modal}
+      <DataTable loading={loading} rows={data} select={can('library', true) ? bulk.select : undefined}
+        tools={can('library', true) && data?.length ? <><span className="small muted">Deleting a purchase also takes its books out of stock.</span><div className="grow" />{bulk.bar}</> : null}
+        columns={[{ label: 'Date', render: (r) => fmtDate(r.purchase_date) }, { label: 'Book', render: (r) => <><b>{r.title}</b><div className="tiny faint">{r.accession_no}</div></> }, { label: 'Vendor', key: 'vendor' }, { label: 'Invoice', key: 'invoice_no' }, { label: 'Qty', key: 'quantity', num: true }, { label: 'Unit', num: true, render: (r) => inr(r.unit_price) }, { label: 'Total', num: true, render: (r) => <b>{inr(r.total)}</b> }]}
         actions={can('library', true) ? (r) => <button className="btn btn-ghost btn-xs" style={{ color: 'var(--danger)' }} onClick={() => del(r)}>Delete</button> : null} />
       <Modal open={!!f} onClose={() => setF(null)} title="Record Purchase" footer={<><button className="btn" onClick={() => setF(null)}>Cancel</button><button className="btn btn-primary" onClick={save}>Save</button></>}>{f && <FormFields fields={fields} values={f} setValues={setF} />}</Modal>
     </>

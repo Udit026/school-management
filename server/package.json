@@ -15,7 +15,8 @@
     "test:automation": "node tests/automation.test.js",
     "test:modules": "node tests/modules.test.js",
     "test:robustness": "node tests/robustness.test.js",
-    "test:setup": "node tests/setup.test.js"
+    "test:setup": "node tests/setup.test.js",
+    "test:bulk": "node tests/bulk.test.js"
   },
   "keywords": [],
   "author": "",

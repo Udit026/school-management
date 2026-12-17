@@ -6,6 +6,7 @@ import { DataTable, SearchBox } from '../lib/DataTable';
 import { FormFields, SearchSelect } from '../lib/Form';
 import { Badge, Loading, Modal, PageHeader, toast, useFetch, confirmDialog, useDebounce, Avatar, useLookup, Stat } from '../lib/ui';
 import { AutomationSettings } from './Automation';
+import { useBulkDelete, oneByOne } from '../lib/bulk';
 
 const ROLES = ['admin', 'teacher', 'accountant', 'librarian', 'student', 'parent'];
 // student logins are created from the admission form, so they are not offered here
@@ -110,10 +111,14 @@ export function Backups() {
     setBusy(true); try { await api.post(`/system/backups/${b.id}/restore`); toast.success('Database restored'); setTimeout(() => location.reload(), 800); } catch (e) { toast.error(e); } finally { setBusy(false); }
   };
   const del = async (b) => { if (await confirmDialog('Delete this backup file?')) { try { await api.del('/system/backups/' + b.id); reload(); } catch (e) { toast.error(e); } } };
+  const isAdmin = user.role === 'admin';
+  const bulk = useBulkDelete({ title: 'Backup', total: data?.length ?? 0, remove: oneByOne((id) => '/system/backups/' + id), allIds: async () => data || [], reload, label: (b) => b.filename });
   return (
     <>
       <PageHeader title="Backups" subtitle="Regular automated backups (configure frequency in Settings) plus on-demand backup, download and restore.">{can('system', true) && <button className="btn btn-primary" disabled={busy} onClick={create}><HardDrive size={16} /> {busy ? 'Working…' : 'Backup Now'}</button>}</PageHeader>
-      <DataTable loading={loading} rows={data} empty="No backups yet"
+      {isAdmin && bulk.modal}
+      <DataTable loading={loading} rows={data} empty="No backups yet" select={isAdmin ? bulk.select : undefined}
+        tools={isAdmin && data?.length ? <><div className="grow" />{bulk.bar}</> : null}
         columns={[{ label: 'File', render: (b) => <span className="mono small">{b.filename}</span> }, { label: 'Type', render: (b) => <Badge color={b.kind === 'auto' ? 'blue' : b.kind === 'manual' ? 'purple' : 'amber'} plain>{{ auto: 'Automatic', manual: 'Manual', 'pre-upgrade': 'Before upgrade' }[b.kind] || b.kind}</Badge> }, { label: 'Size', render: (b) => `${(b.size_bytes / 1024).toFixed(1)} KB` }, { label: 'Created', render: (b) => fmtDateTime(b.created_at) }]}
         actions={(b) => <div className="row" style={{ gap: 4, justifyContent: 'flex-end' }}>
           <button className="btn btn-xs" onClick={() => api.download(`/system/backups/${b.id}/download`, b.filename)}><Download size={13} /></button>

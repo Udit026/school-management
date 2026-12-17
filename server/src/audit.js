@@ -26,7 +26,7 @@ const ACTIONS = [
   [/^POST \/hr\/payroll\/generate$/, 'Payroll generated'], [/^POST \/hr\/payroll\/\d+\/pay$/, 'Salary paid'], [/^PUT \/hr\/leaves\/\d+\/decision$/, 'Staff leave decided'],
   [/^POST \/hr\/staff\/\d+\/account$/, 'Staff login given / changed'], [/^POST \/hr\/attendance\/bulk$/, 'Staff attendance marked'],
   [/^POST \/students\/import$/, 'Students imported'], [/^POST \/students$/, 'Student admitted'], [/^PUT \/students\/\d+$/, 'Student details changed'],
-  [/^DELETE \/students\/\d+$/, 'Student deleted'], [/^POST \/students\/\d+\/reset-password$/, 'Student password reset'], [/^POST \/students\/\d+\/photo$/, 'Student photo changed'],
+  [/^POST \/r\/\w+\/bulk-delete$/, 'Deleted many records'], [/^POST \/students\/bulk-deactivate$/, 'Students deactivated (many)'], [/^DELETE \/students\/\d+$/, 'Student deleted'], [/^POST \/students\/\d+\/reset-password$/, 'Student password reset'], [/^POST \/students\/\d+\/photo$/, 'Student photo changed'],
   [/^POST \/students\/\d+\/generate-fees$/, 'Student invoices generated'], [/^PUT \/homework\/\d+\/status$/, 'Homework checked'],
   [/^PUT \/student-leaves\/\d+\/decision$/, 'Student leave decided'], [/^PUT \/document-requests\/\d+$/, 'Document request updated'],
   [/^POST \/me\/student-leaves$/, 'Leave asked for (student)'], [/^POST \/me\/document-requests$/, 'Document asked for'],
@@ -74,10 +74,10 @@ function auditMiddleware(resources) {
     if (req.body && (req.body.dry_run === true || req.body.dry_run === 'true' || (dryByDefault && req.body.dry_run !== false))) return next();
     const short = path.replace(/^\/api/, '');
     let entity = null, entityId = null, before = null;
-    const crud = /^\/r\/(\w+)(?:\/(\d+))?$/.exec(short);
+    const crud = /^\/r\/(\w+)(?:\/(\d+|bulk-delete))?$/.exec(short);
     try {
       if (crud) {
-        entity = crud[1]; entityId = crud[2] || null;
+        entity = crud[1]; entityId = crud[2] && crud[2] !== 'bulk-delete' ? crud[2] : null;
         const def = resources[entity];
         if (def && entityId && req.method !== 'POST') before = await one(`SELECT * FROM ${def.table} WHERE id=$1`, [entityId]);
       } else {
@@ -93,6 +93,7 @@ function auditMiddleware(resources) {
       const id = entityId || (body && typeof body === 'object' && !Array.isArray(body) && body.id != null ? String(body.id) : null);
       const details = { sent: cleanBody(req.body) };
       if (before && req.method === 'DELETE') details.removed = cleanBody(before);
+      if (/\/bulk-delete$/.test(short) && body) details.result = { deleted_ids: body.deleted_ids, failed: body.failed && body.failed.length };
       if (before && req.method !== 'DELETE') details.changes = changes(before, body);
       await query(`INSERT INTO audit_log (user_id, user_name, role, method, path, action, entity, entity_id, status, ip, details) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
         [req.user.id, req.user.name, req.user.role, req.method, short.slice(0, 300), action.slice(0, 150), entity && entity.slice(0, 60), id && String(id).slice(0, 40), res.statusCode, String(req.ip || '').slice(0, 60), detailsJson(details)]);

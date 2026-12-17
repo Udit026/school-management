@@ -64,12 +64,17 @@ export const confirmDialog = (message, opts = {}) => new Promise((resolve) => co
 export function ConfirmHost() {
   const [s, setS] = useState(null);
   useEffect(() => { confirmFn = setS; }, []);
+  const [typed, setTyped] = useState('');
   if (!s) return null;
-  const close = (v) => { s.resolve(v); setS(null); };
+  const close = (v) => { s.resolve(v); setS(null); setTyped(''); };
+  // typeText: the person must type this word first (for actions that remove a lot at once)
+  const blocked = !!s.typeText && typed.trim().toUpperCase() !== String(s.typeText).toUpperCase();
   return (
     <Modal open title={s.title || 'Please confirm'} onClose={() => close(false)} size="sm"
-      footer={<><button className="btn" onClick={() => close(false)}>Cancel</button><button className={`btn ${s.danger === false ? 'btn-primary' : 'btn-danger'}`} onClick={() => close(true)}>{s.okText || 'Confirm'}</button></>}>
+      footer={<><button className="btn" onClick={() => close(false)}>Cancel</button><button className={`btn ${s.danger === false ? 'btn-primary' : 'btn-danger'}`} disabled={blocked} onClick={() => close(true)}>{s.okText || 'Confirm'}</button></>}>
       <p style={{ margin: 0 }}>{s.message}</p>
+      {s.typeText && <div className="mt"><div className="small">Type <b>{s.typeText}</b> to confirm</div>
+        <input className="input mt" style={{ marginTop: 6 }} autoFocus value={typed} onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !blocked && close(true)} /></div>}
     </Modal>
   );
 }

@@ -2,11 +2,11 @@
 // Everything is shown first (preview) and nothing that already exists is made twice, so it is safe to run again.
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Wand2, Layers, BookOpen, IndianRupee, FileSpreadsheet, Download, Upload, CircleCheck, CircleAlert, Save } from 'lucide-react';
+import { Wand2, Layers, BookOpen, IndianRupee, FileSpreadsheet, Download, Upload, CircleCheck, CircleAlert, Save, UserPlus, KeyRound } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { exportCSV } from '../lib/DataTable';
-import { Badge, Empty, Loading, PageHeader, Tabs, toast, useFetch, useLookup, useLookupState, confirmDialog, clearLookupCache } from '../lib/ui';
+import { Badge, Empty, Loading, Modal, PageHeader, Tabs, toast, useFetch, useLookup, useLookupState, confirmDialog, clearLookupCache } from '../lib/ui';
 import { parseCSV, cell } from './Import';
 
 const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
@@ -197,8 +197,54 @@ function SubjectsStep() {
   );
 }
 
+// many teachers at once: one per line "Name, Phone, Subject"; optional teacher logins (shown once, can be downloaded)
+function AddTeachers({ onClose, onDone }) {
+  const [text, setText] = useState('');
+  const [logins, setLogins] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [made, setMade] = useState(null);
+  const lines = text.split('\n').map((l) => l.split(',').map((x) => x.trim())).filter((x) => x[0]);
+  const save = async () => {
+    if (!lines.length) return toast.error('Write at least one teacher, e.g. Anita Sharma, 9876543210, Maths');
+    if (lines.some((x) => x[1] && !/^[0-9+ -]{6,20}$/.test(x[1]))) return toast.error('A phone number is not valid (second value on the line)');
+    setBusy(true);
+    const out = [];
+    try {
+      for (const [name, phone, subject] of lines) {
+        const parts = name.split(/\s+/);
+        const st = await api.post('/r/staff', { first_name: parts.shift(), last_name: parts.join(' ') || null, phone: phone || null, department: subject || null, designation: 'Teacher', staff_type: 'Permanent', status: 'Active' });
+        const row = { name, staff_no: st.staff_no, subject: subject || '' };
+        if (logins) { try { const a = await api.post(`/hr/staff/${st.id}/account`, { role: 'teacher' }); row.username = a.username; row.password = a.password; } catch (e) { row.username = '—'; row.password = e.message; } }
+        out.push(row);
+      }
+      clearLookupCache(); setMade(out); onDone?.(); toast.success(`${out.length} teacher(s) added`);
+    } catch (e) { toast.error(`${e.message || e}${out.length ? ` (${out.length} were added before this)` : ''}`); if (out.length) { clearLookupCache(); setMade(out); onDone?.(); } } finally { setBusy(false); }
+  };
+  const download = () => exportCSV('teacher-logins', [{ key: 'name', label: 'Teacher' }, { key: 'staff_no', label: 'Staff No' }, { key: 'subject', label: 'Subject' }, { key: 'username', label: 'Username' }, { key: 'password', label: 'Password' }], made);
+  return (
+    <Modal open onClose={onClose} size="lg" title="Add teachers"
+      footer={made ? <><button className="btn" onClick={onClose}>Close</button>{made.some((m) => m.password) && <button className="btn btn-primary" onClick={download}><KeyRound size={15} /> Download logins</button>}</>
+        : <><button className="btn" onClick={onClose}>Cancel</button><button className="btn btn-primary" disabled={busy || !lines.length} onClick={save}><UserPlus size={15} /> {busy ? 'Adding…' : `Add ${lines.length || ''} teacher(s)`}</button></>}>
+      {!made ? <>
+        <p className="small muted" style={{ marginTop: 0 }}>One teacher per line: <b>Name, Phone, Subject</b>. Only the name is needed. More details (salary, qualification…) can be filled later in HR → Faculty / Staff.</p>
+        <textarea className="input" rows={8} value={text} onChange={(e) => setText(e.target.value)} placeholder={'Anita Sharma, 9876543210, Maths\nRahul Verma, 9811122233, English\nPooja Negi'} />
+        <label className="check mt"><input type="checkbox" checked={logins} onChange={(e) => setLogins(e.target.checked)} /> Make a teacher login for each (they can then see their time table, mark attendance, enter marks)</label>
+      </> : <>
+        <div className="notice ok mb" style={{ display: 'block' }}><CircleCheck size={15} /> <b>{made.length} teacher(s) added.</b> {made.some((m) => m.password) && 'Download the logins now: the passwords are shown only once.'}</div>
+        <div className="table-wrap"><table className="table"><thead><tr><th>Teacher</th><th>Staff No</th><th>Username</th><th>Password</th></tr></thead>
+          <tbody>{made.map((m, i) => <tr key={i}><td>{m.name}</td><td>{m.staff_no}</td><td className="mono">{m.username || '—'}</td><td className="mono">{m.password || '—'}</td></tr>)}</tbody></table></div>
+      </>}
+    </Modal>
+  );
+}
+
 function TeacherGrid({ courses, value, onChange, tick }) {
-  const teachers = useLookup('teachers') || [];
+  const { can, moduleOn } = useAuth();
+  const canAdd = moduleOn('hr') && can('hr', true);
+  const [adding, setAdding] = useState(false);
+  const [staffTick, setStaffTick] = useState(0);
+  // every active staff member can teach a subject; those without a login are marked
+  const [teachers, teachersLoaded] = useLookupState('staff', { _t: staffTick || undefined });
   const { data, loading, reload } = useFetch(value ? '/r/subjects' : null, { course_id: value, limit: 200 }, [tick]);
   const [rows, setRows] = useState([]);
   const [busy, setBusy] = useState(false);
@@ -213,15 +259,20 @@ function TeacherGrid({ courses, value, onChange, tick }) {
   return (
     <div className="card">
       <div className="table-tools"><h3 style={{ margin: 0 }}>Teachers & periods of a class's subjects</h3><div className="grow" />
+        {canAdd && <button className="btn" onClick={() => setAdding(true)}><UserPlus size={15} /> Add teachers</button>}
         <select className="input" value={value} onChange={(e) => onChange(e.target.value)}><option value="">Choose a class…</option>{courses.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}</select>
         <button className="btn btn-primary" disabled={busy || !rows.some((r) => r._dirty)} onClick={save}><Save size={15} /> Save</button></div>
+      {adding && <AddTeachers onClose={() => setAdding(false)} onDone={() => setStaffTick(Date.now())} />}
+      {teachersLoaded && !teachers.length && <div className="card-pad" style={{ paddingTop: 0 }}><div className="notice info" style={{ display: 'block' }}>
+        <b>No teachers yet.</b> {canAdd ? <>Press <b>Add teachers</b> to add them here (one per line), or add them in <Link to="/app/hr/staff">HR → Faculty / Staff</Link>.</> : 'Ask the administrator to add the staff first (HR → Faculty / Staff).'}
+      </div></div>}
       {!value ? <Empty text="Choose a class to give its subjects a teacher and periods per week (the time table generator uses these)" icon={BookOpen} />
         : loading ? <Loading /> : !rows.length ? <Empty text="This class has no subjects yet" /> : (
         <div className="table-wrap"><table className="table">
           <thead><tr><th>Subject</th><th>Teacher</th><th style={{ width: 140 }}>Periods / week</th><th style={{ width: 120 }}>Max marks</th></tr></thead>
           <tbody>{rows.map((r) => <tr key={r.id}>
             <td><b>{r.name}</b> <span className="tiny faint">{r.code}</span></td>
-            <td><select className="input input-sm" value={r.teacher_id || ''} onChange={(e) => upd(r.id, 'teacher_id', e.target.value ? +e.target.value : null)}><option value="">— none —</option>{teachers.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}</select></td>
+            <td><select className="input input-sm" value={r.teacher_id || ''} onChange={(e) => upd(r.id, 'teacher_id', e.target.value ? +e.target.value : null)}><option value="">— none —</option>{teachers.map((t) => <option key={t.id} value={t.id}>{t.label}{t.user_id ? '' : ' – no login yet'}</option>)}</select></td>
             <td><input className="input input-sm" type="number" min="0" max="60" value={r.periods_per_week ?? ''} onChange={(e) => upd(r.id, 'periods_per_week', e.target.value)} /></td>
             <td><input className="input input-sm" type="number" min="1" max="1000" value={r.max_marks ?? ''} onChange={(e) => upd(r.id, 'max_marks', e.target.value)} /></td>
           </tr>)}</tbody>

@@ -5,11 +5,12 @@ import { useAuth } from './auth';
 import { DataTable, SearchBox, exportCSV } from './DataTable';
 import { FormFields, LookupSelect, SectionSelect, validate } from './Form';
 import { Modal, PageHeader, toast, confirmDialog, useDebounce, clearLookupCache } from './ui';
+import { useBulkDelete, fetchAll } from './bulk';
 
 /**
  * Generic list + create/edit/delete page backed by /api/r/<resource>
  */
-export function CrudTable({ resource, module, columns, fields, filters = [], baseParams = {}, title = 'Record', rowActions, onRowClick, canCreate = true, canDelete = true, canEditRow, canDeleteRow, formSize, initial = {}, transform, reloadKey, searchPlaceholder, toolsExtra, limit = 25, exportName, onSaved }) {
+export function CrudTable({ resource, module, columns, fields, filters = [], baseParams = {}, title = 'Record', rowActions, onRowClick, canCreate = true, canDelete = true, canEditRow, canDeleteRow, formSize, initial = {}, transform, reloadKey, searchPlaceholder, toolsExtra, limit = 25, exportName, onSaved, bulkDelete = true }) {
   const { can } = useAuth();
   const editable = can(module, true);
   const [q, setQ] = useState('');
@@ -28,7 +29,18 @@ export function CrudTable({ resource, module, columns, fields, filters = [], bas
   };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { load(); }, [resource, JSON.stringify(params), reloadKey]);
-  useEffect(() => { setPage(1); }, [dq, JSON.stringify(f)]);
+  const canBulk = editable && canDelete && bulkDelete;
+  const firstKey = (columns.find((c) => c.key) || {}).key;
+  const bulk = useBulkDelete({
+    title,
+    total: data.total,
+    allowed: canDeleteRow,
+    remove: (ids) => api.post(`/r/${resource}/bulk-delete`, { ids }),
+    allIds: () => fetchAll('/r/' + resource, { ...baseParams, ...f, q: dq }),
+    reload: () => { load(); onSaved?.(); },
+    label: (r) => r.name || r.title || (firstKey && typeof r[firstKey] !== 'object' ? r[firstKey] : null) || `#${r.id}`,
+  });
+  useEffect(() => { setPage(1); bulk.clear(); }, [dq, JSON.stringify(f)]);
 
   const openNew = () => setModal({ mode: 'new', values: { ...initial } });
   const openEdit = (row) => setModal({ mode: 'edit', values: { ...row } });
@@ -74,6 +86,7 @@ export function CrudTable({ resource, module, columns, fields, filters = [], bas
         limit={limit}
         onPage={setPage}
         onRowClick={onRowClick}
+        select={canBulk ? bulk.select : undefined}
         tools={
           <>
             <SearchBox value={q} onChange={setQ} placeholder={searchPlaceholder} />
@@ -95,6 +108,7 @@ export function CrudTable({ resource, module, columns, fields, filters = [], bas
             ))}
             {toolsExtra}
             <div className="grow" />
+            {canBulk && bulk.bar}
             <button className="btn btn-sm" onClick={doExport}><Download size={15} /> Export</button>
             {editable && canCreate && fields && <button className="btn btn-primary btn-sm" onClick={openNew}><Plus size={15} /> Add {title}</button>}
           </>
@@ -107,6 +121,7 @@ export function CrudTable({ resource, module, columns, fields, filters = [], bas
           </div>
         ) : null}
       />
+      {canBulk && bulk.modal}
       <Modal open={!!modal} onClose={() => setModal(null)} title={`${modal?.mode === 'new' ? 'Add' : 'Edit'} ${title}`} size={formSize}
         footer={<><button className="btn" onClick={() => setModal(null)}>Cancel</button><button className="btn btn-primary" disabled={saving} onClick={save}>{saving ? 'Saving…' : 'Save'}</button></>}>
         {modal && <FormFields fields={fields} values={modal.values} setValues={(fn) => setModal((m) => ({ ...m, values: typeof fn === 'function' ? fn(m.values) : fn }))} />}

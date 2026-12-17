@@ -109,6 +109,41 @@ function crudRouter(res) {
     } catch (e) { next(e); }
   });
 
+  // many records at once: { ids: [..] } (at most 500 a call). Every record goes through the same checks as a single
+  // delete; one that cannot be removed is skipped with its reason and the rest are still deleted.
+  r.post('/bulk-delete', editMw, async (req, resp, next) => {
+    try {
+      if (res.noDelete) return notAllowed(resp, 'deleted');
+      const raw = req.body && req.body.ids;
+      if (!Array.isArray(raw) || !raw.length) return resp.status(400).json({ error: 'Choose the records to delete' });
+      if (raw.length > 500) return resp.status(400).json({ error: 'At most 500 records at a time' });
+      const ids = [...new Set(raw.map((x) => parseInt(x, 10)))];
+      if (ids.some((x) => !Number.isInteger(x) || x < 1)) return resp.status(400).json({ error: 'A record id is not valid' });
+      const out = { deleted: 0, deleted_ids: [], failed: [] };
+      const reason = (e) => (e.status && e.status < 500 ? e.message : e.code === '23503' ? 'It is linked to other data (used elsewhere), so it cannot be removed' : null);
+      const exist = new Set((await query(`SELECT id FROM ${res.table} WHERE id = ANY($1::int[])`, [ids])).rows.map((x) => x.id));
+      let todo = ids.filter((id) => { if (!exist.has(id)) { out.failed.push({ id, error: 'Not found (already deleted?)' }); return false; } return true; });
+      // no checks to run: try all in one go; if something is linked, fall back to one by one
+      if (!res.beforeDelete && todo.length > 1) {
+        try { await query(`DELETE FROM ${res.table} WHERE id = ANY($1::int[])`, [todo]); out.deleted_ids.push(...todo); todo = []; }
+        catch (e) { if (!reason(e)) throw e; }
+      }
+      for (const id of todo) {
+        try {
+          if (res.beforeDelete) await res.beforeDelete(String(id), req);
+          await query(`DELETE FROM ${res.table} WHERE id=$1`, [id]);
+          out.deleted_ids.push(id);
+        } catch (e) {
+          const m = reason(e);
+          if (!m) throw e;
+          out.failed.push({ id, error: m });
+        }
+      }
+      out.deleted = out.deleted_ids.length;
+      resp.json(out);
+    } catch (e) { next(e); }
+  });
+
   r.delete('/:id', editMw, async (req, resp, next) => {
     try {
       if (res.noDelete) return notAllowed(resp, 'deleted');

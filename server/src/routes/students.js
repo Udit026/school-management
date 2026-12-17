@@ -375,6 +375,29 @@ r.put('/:id', perm('students', true), async (req, res, next) => {
 });
 
 // Soft delete (status only)
+// many students at once (ticked in the list, or every one the list shows): set Inactive and turn their logins off
+r.post('/bulk-deactivate', perm('students', true), async (req, res, next) => {
+  try {
+    const raw = req.body && req.body.ids;
+    if (!Array.isArray(raw) || !raw.length) return res.status(400).json({ error: 'Choose the students' });
+    if (raw.length > 500) return res.status(400).json({ error: 'At most 500 students at a time' });
+    const ids = [...new Set(raw.map((x) => parseInt(x, 10)))];
+    if (ids.some((x) => !Number.isInteger(x) || x < 1)) return res.status(400).json({ error: 'A student id is not valid' });
+    const out = { deleted: 0, deleted_ids: [], failed: [] };
+    await tx(async (c) => {
+      for (const id of ids) {
+        const s = (await c.query(`UPDATE students SET status='Inactive' WHERE id=$1 AND status='Active' RETURNING *`, [id])).rows[0];
+        if (!s) { out.failed.push({ id, error: (await c.query('SELECT status FROM students WHERE id=$1', [id])).rows[0] ? 'Already not active' : 'Not found' }); continue; }
+        if (s.user_id) await c.query('UPDATE users SET is_active=FALSE WHERE id=$1', [s.user_id]);
+        await syncParentLogins(c, s.id);
+        out.deleted_ids.push(id);
+      }
+    });
+    out.deleted = out.deleted_ids.length;
+    res.json(out);
+  } catch (e) { next(e); }
+});
+
 r.delete('/:id', perm('students', true), async (req, res, next) => {
   try {
     const s = await one(`UPDATE students SET status='Inactive' WHERE id=$1 RETURNING *`, [req.params.id]);

@@ -8,6 +8,7 @@ import { LookupSelect, SectionSelect } from '../lib/Form';
 import { Avatar, Badge, Loading, Modal, PageHeader, Tabs, toast, confirmDialog, useDebounce, Empty, Stat, useFetch, clearLookupCache } from '../lib/ui';
 import { IdCard as IdCardDoc, RegistrationSummary, PaymentSlip, FeeReceipt, TransportPass } from '../components/Printables';
 import { CalendarCheck, Wallet, Library, Bus } from 'lucide-react';
+import { useBulkDelete, fetchAll } from '../lib/bulk';
 
 export function StudentList() {
   const nav = useNavigate();
@@ -23,7 +24,14 @@ export function StudentList() {
   const params = { q: dq, course_id: course, section, status, page, limit: 25 };
   const load = () => { setLoading(true); api.get('/students', params).then(setD).catch(toast.error).finally(() => setLoading(false)); };
   useEffect(load, [JSON.stringify(params)]); // eslint-disable-line
-  useEffect(() => setPage(1), [dq, course, section, status]);
+  const bulk = useBulkDelete({
+    title: 'Student', verb: 'Deactivate', total: d.total,
+    allowed: (s) => s.status === 'Active',
+    remove: (ids) => api.post('/students/bulk-deactivate', { ids }),
+    allIds: () => fetchAll('/students', { q: dq, course_id: course, section, status }),
+    reload: load, label: (s) => `${s.full_name} (${s.admission_no})`,
+  });
+  useEffect(() => { setPage(1); bulk.clear(); }, [dq, course, section, status]); // eslint-disable-line
   const del = async (s) => {
     if (!(await confirmDialog(`Deactivate ${s.full_name}? (status will be set to Inactive and login disabled)`, { okText: 'Deactivate' }))) return;
     try { await api.del('/students/' + s.id); toast.success('Student deactivated'); load(); } catch (e) { toast.error(e); }
@@ -43,7 +51,9 @@ export function StudentList() {
         {can('students', true) && <button className="btn" onClick={() => nav('/app/students/import')}><Upload size={16} /> Import from Excel</button>}
         {can('students', true) && <button className="btn btn-primary" onClick={() => nav('/app/students/new')}><UserPlus size={16} /> New Admission</button>}
       </PageHeader>
+      {can('students', true) && bulk.modal}
       <DataTable columns={cols} rows={d.rows} loading={loading} page={page} total={d.total} limit={25} onPage={setPage} onRowClick={(s) => nav('/app/students/' + s.id)}
+        select={can('students', true) ? bulk.select : undefined}
         tools={<>
           <SearchBox value={q} onChange={setQ} placeholder="Search name, admission no, phone…" />
           <div style={{ minWidth: 170 }}><LookupSelect small lookup="courses" value={course} onChange={setCourse} placeholder="All classes" /></div>
@@ -52,6 +62,7 @@ export function StudentList() {
             <option value="">Active students</option><option value="all">All statuses</option>{['Inactive', 'Transferred', 'Alumni'].map((s) => <option key={s}>{s}</option>)}
           </select>
           <div className="grow" />
+          {can('students', true) && bulk.bar}
           <button className="btn btn-sm" onClick={async () => { const all = await api.get('/students', { ...params, page: 1, limit: 2000 }); exportCSV('students', cols.concat([{ label: 'Phone', key: 'father_phone' }, { label: 'DOB', key: 'dob' }, { label: 'City', key: 'city' }]), all.rows); }}><Download size={15} /> Export</button>
         </>}
         actions={(s) => (

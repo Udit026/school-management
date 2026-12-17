@@ -226,6 +226,9 @@ Classes & Sections → **Quick Setup** (admin). Every step shows a preview first
 - **Student import** can also make classes and sections that are in the file but not in the school yet (tick "Create missing classes and sections").
 - **Super Admin → Add school**: "start with the classes, sections, subjects, fees, periods and grading of" another school. Students, staff, logins and money are never copied.
 
+## Delete many at once
+Every list that has a delete button now has tick boxes: tick rows (the box in the heading ticks the whole page) and press **Delete selected**, or press **Delete all** to remove every record the list shows with the current search and filters (you type DELETE to confirm). Each record goes through the same checks as a single delete: one that may not go (a class with students, a paid invoice, an approved leave…) is left as it is and listed with the reason. Students are **deactivated**, not deleted. Payments can never be deleted. Bulk deletes are written in the Activity Log.
+
 ## Automation (version 4)
 
 Everything here is **off** until the school switches it on in System Management → Settings → Automation.
@@ -255,6 +258,7 @@ npm run test:features # 39 tests: calendar, homework, substitutes, datesheet / a
 npm run test:modules # 12 tests: modules per school (fees-only school, closed modules, giving them back)
 npm run test:robustness # 12 tests: bad input gets a clear 400, never a server error
 npm run test:setup      # 15 tests: Quick Setup, fees grid, import that makes classes, copying a school
+npm run test:bulk       # 8 tests: delete selected / delete all, students deactivated in bulk
 npm run test:automation # 36 tests: automatic invoices / payroll / summary / substitutes, time table generator, online admission, leave & document requests, audit log
 npm run db:init   # reset demo data afterwards (run it before each suite)
 ```

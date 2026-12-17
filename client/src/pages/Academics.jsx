@@ -80,7 +80,7 @@ export const Subjects = () => (
   <CrudPage heading="Subjects" subtitle="Subjects per class with the concerned teacher." resource="subjects" module="info" title="Subject"
     filters={[{ name: 'course_id', label: 'Class', type: 'lookup', lookup: 'courses' }, { name: 'teacher_id', label: 'Teacher', type: 'lookup', lookup: 'teachers' }]}
     columns={[{ label: 'Subject', key: 'name', render: (r) => <b>{r.name}</b> }, { label: 'Code', key: 'code' }, { label: 'Class', key: 'course_name' }, { label: 'Teacher', key: 'teacher_name' }, { label: 'Max Marks', key: 'max_marks', num: true }, { label: 'Periods / week', key: 'periods_per_week', num: true, render: (r) => r.periods_per_week ?? <span className="faint">auto</span> }]}
-    fields={[{ name: 'course_id', label: 'Class', type: 'lookup', lookup: 'courses', required: true }, { name: 'name', label: 'Subject name', required: true }, { name: 'code', label: 'Code' }, { name: 'teacher_id', label: 'Teacher', type: 'lookup', lookup: 'teachers' }, { name: 'max_marks', label: 'Max marks', type: 'number' },
+    fields={[{ name: 'course_id', label: 'Class', type: 'lookup', lookup: 'courses', required: true }, { name: 'name', label: 'Subject name', required: true }, { name: 'code', label: 'Code' }, { name: 'teacher_id', label: 'Teacher', type: 'lookup', lookup: 'staff' }, { name: 'max_marks', label: 'Max marks', type: 'number' },
       { name: 'periods_per_week', label: 'Periods per week', type: 'number', min: 0, max: 60, hint: 'For "Make automatically" in Time Table. Blank = an equal share of the week.' }]} />
 );
 
