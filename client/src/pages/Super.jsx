@@ -108,9 +108,9 @@ function Credentials({ data, onClose }) {
 }
 
 /* ---------------- Add / Edit school ---------------- */
-const EMPTY = { modules: null, name: '', code: '', admin_name: '', admin_username: 'admin', admin_password: '', admin_email: '', plan: 'Standard', max_students: '', expires_at: '', custom_domain: '', contact_name: '', contact_email: '', contact_phone: '', notes: '', demo_data: false };
+const EMPTY = { copy_from: '', modules: null, name: '', code: '', admin_name: '', admin_username: 'admin', admin_password: '', admin_email: '', plan: 'Standard', max_students: '', expires_at: '', custom_domain: '', contact_name: '', contact_email: '', contact_phone: '', notes: '', demo_data: false };
 
-function SchoolForm({ school, onClose, onSaved }) {
+function SchoolForm({ school, schools = [], onClose, onSaved }) {
   const editing = !!school;
   const [v, setV] = useState(editing ? { ...EMPTY, ...school, expires_at: school.expires_at || '', max_students: school.max_students || '', custom_domain: school.custom_domain || '' } : EMPTY);
   const [codeTouched, setCodeTouched] = useState(false);
@@ -122,7 +122,12 @@ function SchoolForm({ school, onClose, onSaved }) {
     setBusy(true);
     try {
       if (editing) { await papi.put('/schools/' + school.id, v); toast.success('School updated'); onSaved(); }
-      else { const r = await papi.post('/schools', v); onSaved({ title: 'School created', code: r.school.code, username: r.admin.username, password: r.admin.password }); }
+      else {
+        const r = await papi.post('/schools', { ...v, copy_from: v.copy_from || undefined });
+        if (r.copied?.error) toast.error(r.copied.error);
+        else if (r.copied) toast.success(`Copied ${r.copied.classes} classes, ${r.copied.sections} sections, ${r.copied.subjects} subjects and ${r.copied.fees} fees`);
+        onSaved({ title: 'School created', code: r.school.code, username: r.admin.username, password: r.admin.password });
+      }
     } catch (e) { toast.error(e); } finally { setBusy(false); }
   };
 
@@ -159,6 +164,15 @@ function SchoolForm({ school, onClose, onSaved }) {
               <input type="checkbox" checked={v.demo_data} onChange={set('demo_data')} />
               <span>Fill with <b>demo data</b> (students, staff, fees, library…) for testing. Leave unchecked for a clean, empty school.</span>
             </label>
+            {!v.demo_data && !!schools.length && (
+              <div className="row" style={{ gap: 10, marginTop: 10, flexWrap: 'wrap' }}>
+                <span>Or start with the <b>classes, sections, subjects, fees, periods and grading</b> of</span>
+                <select className="input" style={{ width: 'auto' }} value={v.copy_from || ''} onChange={set('copy_from')}>
+                  <option value="">— nothing, start empty —</option>
+                  {schools.map((x) => <option key={x.id} value={x.id}>{x.name} ({x.code})</option>)}
+                </select>
+                {v.copy_from && <div className="tiny faint" style={{ width: '100%' }}>Students, staff, logins and money are never copied. Subject and class teachers are left empty.</div>}
+              </div>)}
             {v.demo_data && <div className="notice warn" style={{ marginTop: 8 }}>Demo data includes sample logins with default passwords (teacher / student / parent …). Use it only for testing.</div>}
           </Field>
         )}
@@ -272,7 +286,7 @@ export function SuperPanel() {
           )} />
       </div>
 
-      {modal?.type === 'add' && <SchoolForm onClose={() => setModal(null)} onSaved={(c) => { setModal(null); setCreds(c); load(); }} />}
+      {modal?.type === 'add' && <SchoolForm schools={rows || []} onClose={() => setModal(null)} onSaved={(c) => { setModal(null); setCreds(c); load(); }} />}
       {modal?.type === 'edit' && <SchoolForm school={modal.school} onClose={() => setModal(null)} onSaved={() => { setModal(null); load(); }} />}
       {modal?.type === 'delete' && <DeleteSchool school={modal.school} onClose={() => setModal(null)} onDone={() => { setModal(null); load(); }} />}
       {modal?.type === 'pwd' && <ChangePassword onClose={() => setModal(null)} />}

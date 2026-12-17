@@ -9,6 +9,7 @@ import { StudentList, StudentForm, StudentProfile } from './pages/Students';
 import { Courses, Sections, Subjects, Syllabus, FeeStructure, Timetable, MarkAttendance, AttendanceReports, SmsLog, MarksEntry, InstructorReports, Promotion, Certificates } from './pages/Academics';
 import { CalendarPage, HomeworkPage, MyHomework, Substitutions, ExamsPage, ReportCards, Grading, MyExams } from './pages/Planner';
 import { StudentImport } from './pages/Import';
+import { QuickSetup } from './pages/QuickSetup';
 import { SchoolProfilePage, Inquiries, Notices } from './pages/FrontOffice';
 import { LibraryBooks, Circulation, LibraryMembers, LibraryPurchases, LibraryOrders, LibraryMasters, LibrarySettings, Inventory, Transport, Canteen } from './pages/Operations';
 import { CollectFees, FeeInvoices, FeePayments, FeeReports, FinancePage, Assets, Concessions, LateFeeSettings } from './pages/Finance';
@@ -75,6 +76,7 @@ export default function App() {
           <Route path="students/:id" element={G('students', <StudentProfile />)} />
           <Route path="students/:id/edit" element={G('students', <StudentForm />, true)} />
           {/* Info */}
+          <Route path="setup" element={G('info', <QuickSetup />, true)} />
           <Route path="courses" element={G('info', <Courses />)} />
           <Route path="sections" element={G('info', <Sections />)} />
           <Route path="subjects" element={G('info', <Subjects />)} />

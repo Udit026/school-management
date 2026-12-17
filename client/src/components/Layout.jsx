@@ -36,7 +36,7 @@ const NAV = [
   { label: 'Students', icon: Users, module: 'students', staff: true, children: [
     { label: 'All Students', to: '/app/students', end: true }, { label: 'New Admission', to: '/app/students/new', edit: true }, { label: 'Import from Excel', to: '/app/students/import', edit: true }] },
   { label: 'Classes & Sections', icon: BookOpen, module: 'info', staff: true, children: [
-    { label: 'Courses / Classes', to: '/app/courses' }, { label: 'Sections', to: '/app/sections' }, { label: 'Subjects', to: '/app/subjects' }, { label: 'Syllabus', to: '/app/syllabus' }, { label: 'Fee Structure', to: '/app/fee-structure', feature: 'fees' }] },
+    { label: 'Quick Setup', to: '/app/setup', edit: true }, { label: 'Courses / Classes', to: '/app/courses' }, { label: 'Sections', to: '/app/sections' }, { label: 'Subjects', to: '/app/subjects' }, { label: 'Syllabus', to: '/app/syllabus' }, { label: 'Fee Structure', to: '/app/fee-structure', feature: 'fees' }] },
   { label: 'Time Table', icon: CalendarDays, module: 'timetable', staff: true, children: [
     { label: 'Time Table', to: '/app/timetable', end: true }, { label: 'Substitute Teachers', to: '/app/timetable/substitutions' }] },
   { label: 'School Calendar', icon: CalendarRange, to: '/app/calendar', module: 'calendar', staff: true },

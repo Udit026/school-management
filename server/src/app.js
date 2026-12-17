@@ -111,6 +111,7 @@ app.use('/api', require('./routes/academics').router);
 app.use('/api', require('./routes/planner'));
 app.use('/api', require('./routes/ttgen'));
 app.use('/api', require('./routes/requests'));
+app.use('/api', require('./routes/setup'));
 app.use('/api', require('./routes/operations'));
 app.use('/api', require('./routes/finance').router);
 

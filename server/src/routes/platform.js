@@ -79,8 +79,20 @@ r.post('/schools', async (req, res, next) => {
   try {
     const b = { ...req.body };
     if (!b.admin_password) b.admin_password = randomPassword(10);
+    // copy classes, sections, subjects, fees ... from another school (only into a new school without demo data)
+    let source = null;
+    if (b.copy_from) {
+      if (b.demo_data) return bad(res, 'Choose either demo data or "copy the structure of another school", not both');
+      source = await pone('SELECT * FROM platform.schools WHERE id=$1', [b.copy_from]);
+      if (!source) return bad(res, 'The school to copy from was not found');
+    }
     const school = await provisionSchool(b);
-    res.status(201).json({ school: withState(school), admin: { username: school.admin_username, password: b.admin_password } });
+    let copied = null;
+    if (source) {
+      try { copied = await require('../platform').copyStructure(source.schema_name, school.schema_name); }
+      catch (e) { copied = { error: `The school was made, but its structure could not be copied: ${e.message}` }; }
+    }
+    res.status(201).json({ school: withState(school), admin: { username: school.admin_username, password: b.admin_password }, copied });
   } catch (e) { next(e); }
 });
 

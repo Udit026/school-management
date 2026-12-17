@@ -185,16 +185,40 @@ r.post('/import', perm('students', true), async (req, res, next) => {
     const generateFees = !!req.body.generate_fees;
     if (!rows.length) return res.status(400).json({ error: 'The file has no student rows' });
     if (rows.length > MAX_IMPORT) return res.status(400).json({ error: `At most ${MAX_IMPORT} students can be imported at a time. Split the file.` });
-    const courses = await many('SELECT id, name, code FROM courses');
+    let courses = await many('SELECT id, name, code FROM courses');
+    const createMissing = req.body.create_missing === true || req.body.create_missing === 'true';
     const findCourse = (v) => {
       const k = String(v || '').trim().toLowerCase();
       return courses.find((c) => c.name.trim().toLowerCase() === k) || courses.find((c) => c.code && c.code.trim().toLowerCase() === k);
     };
     const out = { dry_run: dryRun, total: rows.length, imported: 0, errors: [], students: [] };
+    // classes / sections named in the file that do not exist yet (they can be made with create_missing)
+    const allSections = await many('SELECT course_id, name FROM sections');
+    const want = new Map(); // class name -> { name, sections: [] }
+    for (const raw of rows) {
+      if (!raw || typeof raw !== 'object') continue;
+      const cls = String(raw.class || '').replace(/\s+/g, ' ').trim();
+      if (!cls) continue;
+      const sec = String(raw.section || '').replace(/\s+/g, ' ').trim();
+      const course = findCourse(cls);
+      const key = (course ? course.name : cls).toLowerCase();
+      const item = want.get(key) || { name: course ? course.name : cls, isNew: !course, sections: [] };
+      if (sec && !(course && allSections.some((x) => x.course_id === course.id && x.name.toLowerCase() === sec.toLowerCase())) && !item.sections.some((x) => x.toLowerCase() === sec.toLowerCase())) item.sections.push(sec);
+      want.set(key, item);
+    }
+    const missing = [...want.values()].filter((x) => x.isNew || x.sections.length);
+    out.missing = { classes: missing.filter((x) => x.isNew).map((x) => x.name), sections: missing.flatMap((x) => x.sections.map((n) => `${x.name} – ${n}`)) };
     const seenAdm = new Set();
     try {
       await tx(async (c) => {
         try { await assertStudentQuota(req, rows.length, c); } catch (e) { out.errors.push({ row: null, message: e.message }); throw DONE; }
+        if (createMissing && missing.length) {
+          try {
+            const made = await require('./setup').ensureStructure(c, missing.map((x) => ({ name: x.name, sections: x.sections })));
+            out.created = { classes: made.classes_created, sections: made.sections_created };
+          } catch (e) { if (e.status && e.status < 500) { out.errors.push({ row: null, message: e.message }); throw DONE; } throw e; }
+          courses = (await c.query('SELECT id, name, code FROM courses')).rows;
+        }
         const year = await currentAcademicYear(c);
         for (let i = 0; i < rows.length; i++) {
           const raw = rows[i] || {};
@@ -207,7 +231,7 @@ r.post('/import', perm('students', true), async (req, res, next) => {
             if (!row.first_name) throw bad('First name is empty');
             if (!row.class) throw bad('Class is empty');
             const course = findCourse(row.class);
-            if (!course) throw bad(`Class "${row.class}" not found. Use the exact class name or code from Courses / Classes.`);
+            if (!course) throw bad(`Class "${row.class}" not found. Use the exact class name or code from Courses / Classes, or tick "Create missing classes and sections".`);
             const d = {};
             for (const k of IMPORT_COLUMNS) if (row[k] != null && STUDENT_FIELDS.includes(k)) d[k] = row[k];
             delete d.dob; delete d.admission_date; delete d.roll_no; delete d.section;

@@ -33,7 +33,8 @@ const ACTIONS = [
   [/^POST \/library\/issue$/, 'Book issued'], [/^POST \/library\/return\/\d+$/, 'Book returned'], [/^POST \/library\/fine-paid\/\d+$/, 'Library fine paid'],
   [/^POST \/inventory\/transactions$/, 'Stock moved'], [/^POST \/transport\/enrollments\/\d+\/collect$/, 'Transport fee collected'],
   [/^POST \/canteen\/coupons\/\w+$/, 'Canteen coupons'], [/^PUT \/info\/school$/, 'School profile changed'], [/^POST \/sections\/bulk$/, 'Sections created'],
-  [/^POST \/sections\/renumber$/, 'Roll numbers given again'], [/^PUT \/auth\/password$/, 'Own password changed'], [/^PUT \/auth\/profile$/, 'Own profile changed'],
+  [/^POST \/sections\/renumber$/, 'Roll numbers given again'], [/^POST \/setup\/structure$/, 'Classes & sections made (Quick Setup)'],
+  [/^POST \/setup\/subjects$/, 'Subjects made (Quick Setup)'], [/^PUT \/setup\/subjects$/, 'Subject teachers / periods changed'], [/^PUT \/setup\/fees$/, 'Fee structure saved (grid)'], [/^PUT \/auth\/password$/, 'Own password changed'], [/^PUT \/auth\/profile$/, 'Own profile changed'],
 ];
 const VERB = { POST: 'Added', PUT: 'Changed', PATCH: 'Changed', DELETE: 'Deleted' };
 
@@ -68,6 +69,9 @@ function auditMiddleware(resources) {
     if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) || !req.user) return next();
     const path = req.originalUrl.split('?')[0];
     if (SKIP.some((re) => re.test(path))) return next();
+    // a preview (dry run) changes nothing, so it is not written down
+    const dryByDefault = req.method === 'POST' && /^\/api\/(setup\/(structure|subjects)|students\/import)$/.test(path);
+    if (req.body && (req.body.dry_run === true || req.body.dry_run === 'true' || (dryByDefault && req.body.dry_run !== false))) return next();
     const short = path.replace(/^\/api/, '');
     let entity = null, entityId = null, before = null;
     const crud = /^\/r\/(\w+)(?:\/(\d+))?$/.exec(short);

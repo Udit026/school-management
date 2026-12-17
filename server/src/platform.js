@@ -185,4 +185,71 @@ async function schoolStats(school) {
   } catch (e) { return { students: null, staff: null, users: null, last_login: null, bytes: null, error: e.message }; }
 }
 
-module.exports = { createPlatformTables, registerSchool, ensureSuperAdmin, ensurePlatform, upgradeAllSchools, provisionSchool, dropSchool, schoolStats, validateCode };
+// Copies the structure of one school into a new, empty one: classes, sections, subjects (with syllabus), fee structure,
+// periods, grading, certificate types, library rules and the main settings. Students, staff, logins, money and
+// day-to-day records are never copied; class teachers and subject teachers are left empty (staff is not copied).
+async function copyStructure(fromSchema, toSchema) {
+  const { raw, qi } = require('./db');
+  const F = (t) => `${qi(fromSchema)}.${t}`; const T = (t) => `${qi(toSchema)}.${t}`;
+  const c = await raw.connect();
+  const out = {};
+  try {
+    await c.query('BEGIN');
+    if ((await c.query(`SELECT 1 FROM ${T('courses')} LIMIT 1`)).rowCount) throw Object.assign(new Error('The new school already has classes'), { status: 400 });
+    const courseMap = new Map();
+    for (const x of (await c.query(`SELECT * FROM ${F('courses')} ORDER BY sort_order, id`)).rows) {
+      const n = (await c.query(`INSERT INTO ${T('courses')} (name, code, description, duration, capacity, sort_order) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`, [x.name, x.code, x.description, x.duration, x.capacity, x.sort_order])).rows[0];
+      courseMap.set(x.id, n.id);
+    }
+    out.classes = courseMap.size;
+    out.sections = (await c.query(`SELECT * FROM ${F('sections')}`)).rows.length;
+    for (const x of (await c.query(`SELECT * FROM ${F('sections')} ORDER BY id`)).rows) {
+      await c.query(`INSERT INTO ${T('sections')} (course_id, name, capacity, room, sort_order, is_active) VALUES ($1,$2,$3,$4,$5,$6)`, [courseMap.get(x.course_id), x.name, x.capacity, x.room, x.sort_order, x.is_active]);
+    }
+    const subMap = new Map();
+    for (const x of (await c.query(`SELECT * FROM ${F('subjects')} WHERE course_id IS NOT NULL ORDER BY id`)).rows) {
+      if (!courseMap.has(x.course_id)) continue;
+      const n = (await c.query(`INSERT INTO ${T('subjects')} (course_id, name, code, max_marks, periods_per_week) VALUES ($1,$2,$3,$4,$5) RETURNING id`, [courseMap.get(x.course_id), x.name, x.code, x.max_marks, x.periods_per_week])).rows[0];
+      subMap.set(x.id, n.id);
+    }
+    out.subjects = subMap.size;
+    for (const x of (await c.query(`SELECT * FROM ${F('syllabus')} ORDER BY id`)).rows) {
+      if (subMap.has(x.subject_id)) await c.query(`INSERT INTO ${T('syllabus')} (subject_id, unit_no, title, description, hours) VALUES ($1,$2,$3,$4,$5)`, [subMap.get(x.subject_id), x.unit_no, x.title, x.description, x.hours]);
+    }
+    let fees = 0;
+    for (const x of (await c.query(`SELECT * FROM ${F('fee_structures')} ORDER BY id`)).rows) {
+      if (!courseMap.has(x.course_id)) continue;
+      await c.query(`INSERT INTO ${T('fee_structures')} (course_id, fee_type, amount, frequency, refundable, description) VALUES ($1,$2,$3,$4,$5,$6)`, [courseMap.get(x.course_id), x.fee_type, x.amount, x.frequency, x.refundable, x.description]);
+      fees++;
+    }
+    out.fees = fees;
+    const periods = (await c.query(`SELECT * FROM ${F('periods')} ORDER BY period_no`)).rows;
+    if (periods.length) {
+      await c.query(`DELETE FROM ${T('periods')}`);
+      for (const x of periods) await c.query(`INSERT INTO ${T('periods')} (period_no, start_time, end_time, label, is_break) VALUES ($1,$2,$3,$4,$5)`, [x.period_no, x.start_time, x.end_time, x.label, x.is_break]);
+    }
+    out.periods = periods.length;
+    const grades = (await c.query(`SELECT * FROM ${F('grading_scale')}`)).rows;
+    if (grades.length) {
+      await c.query(`DELETE FROM ${T('grading_scale')}`);
+      for (const x of grades) await c.query(`INSERT INTO ${T('grading_scale')} (min_percent, grade, grade_point, remark) VALUES ($1,$2,$3,$4)`, [x.min_percent, x.grade, x.grade_point, x.remark]);
+    }
+    for (const x of (await c.query(`SELECT * FROM ${F('certificate_types')} ORDER BY id`)).rows) {
+      await c.query(`INSERT INTO ${T('certificate_types')} (name, course_id, description) VALUES ($1,$2,$3)`, [x.name, x.course_id ? courseMap.get(x.course_id) || null : null, x.description]);
+    }
+    const lib = (await c.query(`SELECT * FROM ${F('library_settings')} WHERE id=1`)).rows[0];
+    if (lib) {
+      await c.query(`INSERT INTO ${T('library_settings')} (id, max_books_student, max_books_staff, loan_days_student, loan_days_staff, fine_per_day, max_fine) VALUES (1,$1,$2,$3,$4,$5,$6)
+        ON CONFLICT (id) DO UPDATE SET max_books_student=EXCLUDED.max_books_student, max_books_staff=EXCLUDED.max_books_staff, loan_days_student=EXCLUDED.loan_days_student,
+        loan_days_staff=EXCLUDED.loan_days_staff, fine_per_day=EXCLUDED.fine_per_day, max_fine=EXCLUDED.max_fine`, [lib.max_books_student, lib.max_books_staff, lib.loan_days_student, lib.loan_days_staff, lib.fine_per_day, lib.max_fine]);
+    }
+    const KEYS = ['weekly_off', 'pass_percent', 'report_show_rank', 'restrict_teachers', 'sms_on_attendance', 'late_fee_enabled', 'late_fee_mode', 'late_fee_amount', 'late_fee_grace_days', 'late_fee_max'];
+    for (const x of (await c.query(`SELECT key, value FROM ${F('settings')} WHERE key = ANY($1::text[])`, [KEYS])).rows) {
+      await c.query(`INSERT INTO ${T('settings')} (key, value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [x.key, x.value]);
+    }
+    await c.query('COMMIT');
+    return out;
+  } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
+}
+
+module.exports = { copyStructure, createPlatformTables, registerSchool, ensureSuperAdmin, ensurePlatform, upgradeAllSchools, provisionSchool, dropSchool, schoolStats, validateCode };

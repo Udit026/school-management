@@ -159,6 +159,12 @@ function AdminDash({ d, role }) {
   const attPct = d.attendanceToday?.marked ? Math.round((d.attendanceToday.present / d.attendanceToday.marked) * 100) : null;
   return (
     <>
+      {role === 'admin' && c.courses != null && +c.courses === 0 && (
+        <div className="notice info mb" style={{ display: 'flex', alignItems: 'center' }}>
+          <div className="grow"><b>New school? Set it up in a few minutes.</b> Quick Setup makes all classes, sections, subjects and fees at once (from a template or an Excel file).</div>
+          <button className="btn btn-primary btn-sm" onClick={() => nav('/app/setup')}>Open Quick Setup</button>
+        </div>
+      )}
       <div className="grid g4">
         {c.students != null && <Stat icon={Users} label="Active Students" value={c.students} hint={`${c.courses} classes · ${c.sections} sections`} tone="primary" onClick={() => nav('/app/students')} />}
         {role === 'admin' && on('hr') && <Stat icon={Briefcase} label="Faculty & Staff" value={c.staff} hint={`${c.pending_leaves} leave requests`} tone="info" onClick={() => nav('/app/hr/staff')} />}

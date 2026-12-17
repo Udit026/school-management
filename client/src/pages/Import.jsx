@@ -1,6 +1,6 @@
 // Bulk student import from an Excel (.xlsx) or CSV file
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Download, Upload, FileSpreadsheet, CircleCheck, CircleAlert, KeyRound } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
@@ -39,7 +39,7 @@ const fieldFor = (h) => {
 };
 
 // a CSV line splitter that understands "quoted, values"
-function parseCSV(text) {
+export function parseCSV(text) {
   const rows = []; let row = [], cur = '', q = false;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
@@ -52,7 +52,7 @@ function parseCSV(text) {
   if (cur !== '' || row.length) { row.push(cur); rows.push(row); }
   return rows;
 }
-const cell = (v) => {
+export const cell = (v) => {
   if (v == null) return '';
   if (v instanceof Date) return `${v.getUTCFullYear()}-${String(v.getUTCMonth() + 1).padStart(2, '0')}-${String(v.getUTCDate()).padStart(2, '0')}`;
   return String(v).trim();
@@ -65,7 +65,7 @@ export function StudentImport() {
   const [file, setFile] = useState(null);
   const [rows, setRows] = useState(null);
   const [unknown, setUnknown] = useState([]);
-  const [opts, setOpts] = useState({ create_logins: true, generate_fees: false });
+  const [opts, setOpts] = useState({ create_logins: true, generate_fees: false, create_missing: false });
   const [check, setCheck] = useState(null);
   const [done, setDone] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -104,11 +104,14 @@ export function StudentImport() {
     } catch (e) { toast.error('Could not read the file: ' + (e.message || e)); }
   };
 
-  const run = async (dry) => {
-    if (!dry && !(await confirmDialog(`Import ${rows.length} students now?${opts.create_logins ? ' Logins for students and parents will be created.' : ''}`, { danger: false, okText: 'Import' }))) return;
+  const run = async (dry, over) => {
+    const o = { ...opts, ...over };
+    if (over) setOpts(o);
+    const made = o.create_missing && check?.missing ? check.missing.classes.length + check.missing.sections.length : 0;
+    if (!dry && !(await confirmDialog(`Import ${rows.length} students now?${o.create_logins ? ' Logins for students and parents will be created.' : ''}${made ? ' The missing classes / sections will be made too.' : ''}`, { danger: false, okText: 'Import' }))) return;
     setBusy(true);
     try {
-      const r = await api.post('/students/import', { rows, dry_run: dry, ...opts });
+      const r = await api.post('/students/import', { rows, dry_run: dry, ...o });
       if (dry) setCheck(r); else { setDone(r); setCheck(null); toast.success(`${r.imported} students imported`); }
     } catch (e) { toast.error(e); } finally { setBusy(false); }
   };
@@ -138,6 +141,7 @@ export function StudentImport() {
           {!!unknown.length && <div className="tiny mt" style={{ color: 'var(--warning, #b45309)' }}>These columns are not used: {unknown.join(', ')}</div>}
           <div className="mt grid" style={{ gap: 6 }}>
             <label className="check"><input type="checkbox" checked={opts.create_logins} onChange={(e) => setOpts({ ...opts, create_logins: e.target.checked })} /> Create student & parent logins (brothers / sisters share one parent login by father's phone)</label>
+            <label className="check"><input type="checkbox" checked={opts.create_missing} onChange={(e) => { setOpts({ ...opts, create_missing: e.target.checked }); setCheck(null); }} /> Create missing classes and sections (written in the file but not in the school yet)</label>
             {moduleOn('fees') && <label className="check"><input type="checkbox" checked={opts.generate_fees} onChange={(e) => setOpts({ ...opts, generate_fees: e.target.checked })} /> Make fee invoices from each class's fee structure</label>}
           </div>
         </div>
@@ -148,6 +152,14 @@ export function StudentImport() {
           <div className="table-tools"><h3 style={{ margin: 0 }}>3. Check & import</h3><div className="grow" />
             <button className="btn" disabled={busy} onClick={() => run(true)}>{busy ? 'Checking…' : 'Check the file'}</button>
             <button className="btn btn-primary" disabled={busy || !check || check.errors.length > 0} onClick={() => run(false)}><Upload size={15} /> Import {rows.length} students</button></div>
+          {check && !opts.create_missing && !!(check.missing?.classes.length || check.missing?.sections.length) && (
+            <div className="card-pad" style={{ paddingBottom: 0 }}><div className="notice info" style={{ display: 'block' }}>
+              <b>Not in the school yet:</b> {[...check.missing.classes.map((c) => `class ${c}`), ...check.missing.sections].join(', ')}.
+              <div className="mt" style={{ marginTop: 8 }}><button className="btn btn-sm btn-primary" disabled={busy} onClick={() => run(true, { create_missing: true })}>Create them with the import and check again</button></div>
+            </div></div>)}
+          {check && opts.create_missing && check.created && !!(check.created.classes.length || check.created.sections.length) && (
+            <div className="card-pad" style={{ paddingBottom: 0 }}><div className="notice info" style={{ display: 'block' }}>
+              Will also make {check.created.classes.length} class(es) and {check.created.sections.length} section(s): {[...check.created.classes, ...check.created.sections].join(', ')}</div></div>)}
           {check && (check.errors.length
             ? <div className="card-pad"><div className="notice danger mb" style={{ display: 'block' }}><CircleAlert size={16} /> <b>{check.errors.length} problem(s)</b> - fix them in the file and choose it again. {check.valid} row(s) are fine.</div>
                 <table className="table"><thead><tr><th>Row</th><th>Student</th><th>Problem</th></tr></thead>
@@ -163,7 +175,8 @@ export function StudentImport() {
 
       {done && (
         <div className="card card-pad">
-          <div className="notice ok mb" style={{ display: 'block' }}><CircleCheck size={16} /> <b>{done.imported} students imported.</b></div>
+          <div className="notice ok mb" style={{ display: 'block' }}><CircleCheck size={16} /> <b>{done.imported} students imported.</b>
+            {done.created && (done.created.classes.length + done.created.sections.length) > 0 && <> Also made {done.created.classes.length} class(es) and {done.created.sections.length} section(s); add their subjects and fees in <Link to="/app/setup">Quick Setup</Link>.</>}</div>
           {opts.create_logins && <><p className="small">Download the logins now and give them to the students / parents. <b>The passwords are shown only once</b>; keep the file safe and delete it after sharing.</p>
             <button className="btn btn-primary" onClick={logins}><KeyRound size={16} /> Download logins (CSV)</button></>}
           <button className="btn" style={{ marginLeft: 8 }} onClick={() => nav('/app/students')}>Go to students</button>
