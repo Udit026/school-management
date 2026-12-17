@@ -100,6 +100,7 @@ async function quizOpenFor(req, quiz) {
   return !!s && s.course_id === quiz.course_id;
 }
 function checkQuestions(questions) {
+  if (!Array.isArray(questions)) return 'Questions are not valid';
   for (const [i, x] of questions.entries()) {
     if (!x || !String(x.question || '').trim()) return `Question ${i + 1} is empty`;
     if (!Array.isArray(x.options) || x.options.filter((o) => String(o || '').trim()).length < 2) return `Question ${i + 1} needs at least two options`;
@@ -138,7 +139,7 @@ r.post('/quizzes', async (req, res, next) => {
   try {
     if (!isStaff(req.user) || !(await canComm(req.user, true))) return deny(res);
     const { title, description, course_id, subject_id, duration_min, published = true, questions = [] } = req.body;
-    if (!title || !course_id || !questions.length) return res.status(400).json({ error: 'Title, class and at least one question required' });
+    if (!title || !course_id || !Array.isArray(questions) || !questions.length) return res.status(400).json({ error: 'Title, class and at least one question required' });
     const qErr = checkQuestions(questions); if (qErr) return res.status(400).json({ error: qErr });
     const q = await tx(async (c) => {
       const qz = (await c.query('INSERT INTO quizzes (title, description, course_id, subject_id, duration_min, published, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *', [title, description || null, course_id, subject_id || null, duration_min || 15, published, req.user.id])).rows[0];
@@ -211,7 +212,10 @@ r.put('/classrooms/:id', async (req, res, next) => {
     const f = ['name', 'course_id', 'subject_id', 'staff_id', 'schedule_day', 'start_time', 'end_time', 'meeting_link', 'topic', 'is_live'];
     const d = {}; for (const k of f) if (k in req.body) d[k] = req.body[k] === '' ? null : req.body[k];
     const keys = Object.keys(d);
-    res.json(await one(`UPDATE classrooms SET ${keys.map((k, i) => `${k}=$${i + 1}`).join(',')} WHERE id=$${keys.length + 1} RETURNING *`, [...keys.map((k) => d[k]), req.params.id]));
+    if (!keys.length) return res.status(400).json({ error: 'Nothing to change' });
+    const row = await one(`UPDATE classrooms SET ${keys.map((k, i) => `${k}=$${i + 1}`).join(',')} WHERE id=$${keys.length + 1} RETURNING *`, [...keys.map((k) => d[k]), req.params.id]);
+    if (!row) return res.status(404).json({ error: 'Class not found' });
+    res.json(row);
   } catch (e) { next(e); }
 });
 r.delete('/classrooms/:id', async (req, res, next) => {

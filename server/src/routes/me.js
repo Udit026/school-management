@@ -91,7 +91,7 @@ r.post('/orders', needStudent, async (req, res, next) => {
   try {
     if (req.user.role !== 'student') return res.status(403).json({ error: 'Only students can place orders' });
     const { items = [], contact_name, contact_phone, notes, payment_mode } = req.body;
-    if (!items.length) return res.status(400).json({ error: 'Cart is empty' });
+    if (!Array.isArray(items) || !items.length || !items.every((i) => i && typeof i === 'object')) return res.status(400).json({ error: 'Cart is empty' });
     if (new Set(items.map((i) => String(i.book_id))).size !== items.length) return res.status(400).json({ error: 'The same book is in the cart twice' });
     if (!contact_name || !contact_phone) return res.status(400).json({ error: 'Contact name and phone are required' });
     const order = await tx(async (c) => {

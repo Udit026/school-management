@@ -61,6 +61,7 @@ r.post('/fees/generate', perm('fees', true), async (req, res, next) => {
 r.post('/fees/collect', perm('fees', true), async (req, res, next) => {
   try {
     const { student_id, allocations = [], payment_mode = 'Cash', reference_no, remarks, payment_date } = req.body;
+    if (!Array.isArray(allocations) || !allocations.every((a) => a && typeof a === 'object')) return res.status(400).json({ error: 'Choose the invoices to pay' });
     const lines = allocations.filter((a) => +a.amount > 0);
     if (!student_id || !lines.length) return res.status(400).json({ error: 'Select at least one invoice with amount' });
     if (allocations.some((a) => !(+a.amount >= 0) || !isFinite(+a.amount))) return res.status(400).json({ error: 'Amounts cannot be negative' });
@@ -249,6 +250,7 @@ r.get('/hr/attendance/sheet', perm('hr'), async (req, res, next) => {
 r.post('/hr/attendance/bulk', perm('hr', true), async (req, res, next) => {
   try {
     const { date = todayISO(), records = [] } = req.body;
+    if (!Array.isArray(records) || !records.every((x) => x && typeof x === 'object')) return res.status(400).json({ error: 'Attendance list is not valid' });
     assertNotFuture(date, 'Attendance date');
     await tx(async (c) => {
       for (const x of records) {

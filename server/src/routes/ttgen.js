@@ -160,7 +160,7 @@ r.post('/timetable/generate/save', perm('timetable', true), async (req, res, nex
     const { groups, mode = 'empty', entries } = req.body || {};
     if (!['empty', 'replace'].includes(mode)) throw bad('Mode must be "empty" or "replace"');
     if (!Array.isArray(groups) || !groups.length) throw bad('Choose the classes / sections');
-    if (!Array.isArray(entries)) throw bad('Nothing to save');
+    if (!Array.isArray(entries) || !entries.every((e) => e && typeof e === 'object')) throw bad('Nothing to save');
     const off = await weeklyOff();
     const out = await tx(async (c) => {
       const breaks = new Set((await c.query('SELECT period_no FROM periods WHERE is_break')).rows.map((x) => x.period_no));

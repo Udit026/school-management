@@ -244,6 +244,7 @@ npm test            # 95 end-to-end API tests for every module & workflow incl. 
 npm run test:multi  # 27 multi-school tests: isolation, tokens, plan limits, suspend, backups
 npm run test:features # 39 tests: calendar, homework, substitutes, datesheet / admit card / report card, grading, concessions, late fee, import
 npm run test:modules # 12 tests: modules per school (fees-only school, closed modules, giving them back)
+npm run test:robustness # 12 tests: bad input gets a clear 400, never a server error
 npm run test:automation # 36 tests: automatic invoices / payroll / summary / substitutes, time table generator, online admission, leave & document requests, audit log
 npm run db:init   # reset demo data afterwards (run it before each suite)
 ```

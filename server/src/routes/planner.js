@@ -278,7 +278,9 @@ r.put('/exams/:id/schedule', perm('exams', true), async (req, res, next) => {
     if (req.user.role === 'teacher') return res.status(403).json({ error: 'Only the administrator / exam in-charge can change the datesheet' });
     const exam = await one('SELECT * FROM exams WHERE id=$1', [req.params.id]);
     if (!exam) return res.status(404).json({ error: 'Exam not found' });
-    const papers = ((req.body && req.body.papers) || []).filter((p) => p && p.exam_date);
+    const raw = (req.body && req.body.papers) || [];
+    if (!Array.isArray(raw)) return res.status(400).json({ error: 'The datesheet is not valid' });
+    const papers = raw.filter((p) => p && p.exam_date);
     const subs = await many('SELECT id, name FROM subjects WHERE course_id=$1', [exam.course_id]);
     const t5 = (v) => (v ? String(v).slice(0, 5) : null);
     for (const p of papers) {

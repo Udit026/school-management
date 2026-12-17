@@ -155,6 +155,7 @@ r.get('/permissions', view, async (req, res, next) => {
 r.put('/permissions', edit, adminOnly, async (req, res, next) => {
   try {
     const rows = req.body.rows || [];
+    if (!Array.isArray(rows) || !rows.every((p) => p && typeof p === 'object')) return res.status(400).json({ error: 'Permissions are not valid' });
     const moduleKeys = MODULES.map((m) => m.key);
     for (const p of rows) if (!ROLES.includes(p.role) || !moduleKeys.includes(p.module)) return res.status(400).json({ error: `Unknown role or module: ${p.role} / ${p.module}` });
     await tx(async (c) => {
@@ -231,13 +232,17 @@ r.post('/automation/run', edit, adminOnly, async (req, res, next) => {
 r.get('/audit', view, adminOnly, async (req, res, next) => {
   try {
     const params = []; const where = [];
-    const add = (cond, v) => { params.push(v); where.push(cond.replace('?', '$' + params.length)); };
+    const add = (cond, v) => { params.push(v); where.push(cond.replaceAll('?', '$' + params.length)); };
+    const { isISODate } = require('../services');
+    if (req.query.from && !isISODate(req.query.from)) return res.status(400).json({ error: '"From" date is not valid' });
+    if (req.query.to && !isISODate(req.query.to)) return res.status(400).json({ error: '"To" date is not valid' });
+    if (req.query.user_id && !/^\d+$/.test(String(req.query.user_id))) return res.status(400).json({ error: 'User is not valid' });
     if (req.query.from) add('at >= ?::date', req.query.from);
     if (req.query.to) add('at < (?::date + 1)', req.query.to);
     if (req.query.user_id) add('user_id = ?', +req.query.user_id);
     if (req.query.entity) add('entity = ?', req.query.entity);
     if (req.query.entity_id) add('entity_id = ?', String(req.query.entity_id));
-    if (req.query.q) add(`(action ILIKE ? OR user_name ILIKE $${params.length} OR path ILIKE $${params.length} OR details::text ILIKE $${params.length})`, `%${req.query.q}%`);
+    if (req.query.q) add('(action ILIKE ? OR user_name ILIKE ? OR path ILIKE ? OR details::text ILIKE ?)', `%${req.query.q}%`);
     const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 100, 1), 500);
     const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
     const rows = await many(`SELECT *, COUNT(*) OVER() AS __total FROM audit_log ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY id DESC LIMIT ${limit} OFFSET ${(page - 1) * limit}`, params);
