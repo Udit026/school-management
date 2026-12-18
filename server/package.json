@@ -16,7 +16,8 @@
     "test:modules": "node tests/modules.test.js",
     "test:robustness": "node tests/robustness.test.js",
     "test:setup": "node tests/setup.test.js",
-    "test:bulk": "node tests/bulk.test.js"
+    "test:bulk": "node tests/bulk.test.js",
+    "test:dayone": "node tests/dayone.test.js"
   },
   "keywords": [],
   "author": "",

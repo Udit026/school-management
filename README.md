@@ -222,6 +222,8 @@ Classes & Sections → **Quick Setup** (admin). Every step shows a preview first
 - **Classes & sections from a template**: tick the levels (Pre-primary, Primary 1–5, Middle 6–8, Secondary 9–10, Senior Secondary 11–12), choose the naming (Class 1 / Grade 1 / Std 1 / Class I), the sections per level and the seats. Streams for 11–12 (Science / Commerce / Arts) become separate classes or sections.
 - **Subjects**: the same subjects in many classes at once, with suggested lists per level and stream. Then a grid to give a class's subjects their teacher, periods per week and max marks.
 - **Fees**: one grid of classes × fee types, with "same for all". An empty box changes nothing; nothing is deleted here.
+- **Periods**: a normal school day in one go (start time, number of periods, minutes each, up to two breaks). A new school already has 7 standard periods; tick "replace" to make them again (only while the time table is empty).
+- A checklist at the top shows what is done and what is left (classes, subjects, teachers, every subject's teacher, fees, periods, students).
 - **From Excel**: one row per class with the columns Class, Sections, Capacity, Subjects and one column per fee titled like `Tuition Fee (Monthly)`.
 - **Student import** can also make classes and sections that are in the file but not in the school yet (tick "Create missing classes and sections").
 - **Super Admin → Add school**: "start with the classes, sections, subjects, fees, periods and grading of" another school. Students, staff, logins and money are never copied.
@@ -259,6 +261,7 @@ npm run test:modules # 12 tests: modules per school (fees-only school, closed mo
 npm run test:robustness # 12 tests: bad input gets a clear 400, never a server error
 npm run test:setup      # 15 tests: Quick Setup, fees grid, import that makes classes, copying a school
 npm run test:bulk       # 8 tests: delete selected / delete all, students deactivated in bulk
+npm run test:dayone     # 11 tests: a brand-new school from Super Admin to the first day (no demo data)
 npm run test:automation # 36 tests: automatic invoices / payroll / summary / substitutes, time table generator, online admission, leave & document requests, audit log
 npm run db:init   # reset demo data afterwards (run it before each suite)
 ```

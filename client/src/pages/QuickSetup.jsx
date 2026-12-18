@@ -2,7 +2,7 @@
 // Everything is shown first (preview) and nothing that already exists is made twice, so it is safe to run again.
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Wand2, Layers, BookOpen, IndianRupee, FileSpreadsheet, Download, Upload, CircleCheck, CircleAlert, Save, UserPlus, KeyRound } from 'lucide-react';
+import { Wand2, Layers, BookOpen, IndianRupee, FileSpreadsheet, Download, Upload, CircleCheck, CircleAlert, Save, UserPlus, KeyRound, Clock } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { exportCSV } from '../lib/DataTable';
@@ -340,7 +340,53 @@ function FeesStep({ refresh }) {
   );
 }
 
-/* ---------- 4. the whole structure from one Excel file ---------- */
+/* ---------- 4. periods of the day ---------- */
+function PeriodsStep({ onDone }) {
+  const { data: have, reload } = useFetch('/r/periods', { limit: 50 });
+  const [v, setV] = useState({ start: '08:00', minutes: 40, count: 8, b1: 4, b1m: 30, b1l: 'Lunch', b2: '', b2m: 10, b2l: 'Short break', replace: false });
+  const [preview, setPreview] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const set = (k) => (e) => { setV({ ...v, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }); setPreview(null); };
+  const body = (dry) => ({ start: v.start, minutes: +v.minutes, count: +v.count, replace: v.replace, dry_run: dry,
+    breaks: [v.b1 && { after: +v.b1, minutes: +v.b1m, label: v.b1l }, v.b2 && { after: +v.b2, minutes: +v.b2m, label: v.b2l }].filter(Boolean) });
+  const send = async (dry) => {
+    setBusy(true);
+    try { const r = await api.post('/setup/periods', body(dry)); setPreview(r); if (!dry) { toast.success('Periods saved'); reload(); onDone?.(); } } catch (e) { toast.error(e); } finally { setBusy(false); }
+  };
+  const n = have?.total ?? have?.rows?.length ?? 0;
+  const num = (k, w = 80, extra = {}) => <input className="input input-sm" type="number" style={{ width: w }} value={v[k]} onChange={set(k)} {...extra} />;
+  return (
+    <div className="card card-pad">
+      <h3 style={{ marginTop: 0 }}>Periods of the school day</h3>
+      <p className="small muted">The time table uses these. Fill a normal day here in one go; single periods can still be changed later in Time Table → Periods & timings.</p>
+      {n > 0 && <div className="notice info mb" style={{ display: 'block' }}>This school already has <b>{n}</b> periods. <label className="check small" style={{ display: 'inline-flex', marginLeft: 8 }}><input type="checkbox" checked={v.replace} onChange={(e) => setV({ ...v, replace: e.target.checked })} /> Replace them (only while the time table is empty)</label></div>}
+      <div className="row" style={{ flexWrap: 'wrap', gap: 10 }}>
+        <span className="small">School starts at</span><input className="input input-sm" type="time" style={{ width: 120 }} value={v.start} onChange={set('start')} />
+        <span className="small">Periods a day</span>{num('count', 70, { min: 1, max: 15 })}
+        <span className="small">Each period (minutes)</span>{num('minutes', 70, { min: 10, max: 120 })}
+      </div>
+      <div className="row mt" style={{ flexWrap: 'wrap', gap: 10 }}>
+        <span className="small">Break after period</span>{num('b1', 60, { min: 1, placeholder: '—' })}<span className="small">for</span>{num('b1m', 60)}<span className="small">min, called</span>
+        <input className="input input-sm" style={{ width: 130 }} value={v.b1l} onChange={set('b1l')} />
+      </div>
+      <div className="row mt" style={{ flexWrap: 'wrap', gap: 10 }}>
+        <span className="small">Another break after period</span>{num('b2', 60, { min: 1, placeholder: '—' })}<span className="small">for</span>{num('b2m', 60)}<span className="small">min, called</span>
+        <input className="input input-sm" style={{ width: 130 }} value={v.b2l} onChange={set('b2l')} /><span className="tiny faint">(leave the period empty for no second break)</span>
+      </div>
+      <div className="row mt">
+        <button className="btn" disabled={busy} onClick={() => send(true)}>Preview</button>
+        <button className="btn btn-primary" disabled={busy || !preview?.dry_run || (preview.needs_replace && !v.replace)} onClick={() => send(false)}><Save size={15} /> Save periods</button>
+        {preview?.needs_replace && !v.replace && <span className="small" style={{ color: 'var(--warning, #b45309)' }}>Tick "Replace them" above to save</span>}
+      </div>
+      {preview && <div className="table-wrap mt"><table className="table">
+        <thead><tr><th>#</th><th>Name</th><th>From</th><th>To</th></tr></thead>
+        <tbody>{preview.periods.map((p) => <tr key={p.period_no} style={p.is_break ? { background: 'var(--surface-2, #f6f6f6)' } : undefined}><td>{p.period_no}</td><td>{p.is_break ? <i>{p.label}</i> : p.label}</td><td>{p.start_time}</td><td>{p.end_time}</td></tr>)}</tbody>
+      </table><div className="small mt">{preview.dry_run ? 'Preview. ' : 'Saved. '}The day ends at <b>{preview.ends_at}</b>.</div></div>}
+    </div>
+  );
+}
+
+/* ---------- 5. the whole structure from one Excel file ---------- */
 const feeHead = (h) => { const m = String(h).match(/^(.+?)\s*\((monthly|quarterly|yearly|one[- ]?time|annual)\)\s*$/i); if (!m) return null; const f = m[2].toLowerCase(); return { fee_type: m[1].trim(), frequency: f.startsWith('one') ? 'One-time' : f === 'annual' ? 'Yearly' : f[0].toUpperCase() + f.slice(1) }; };
 function ExcelStep({ onDone }) {
   const { can, moduleOn } = useAuth();
@@ -441,32 +487,58 @@ function ExcelStep({ onDone }) {
   );
 }
 
+// what is done and what is left, each with the place to do it
+function Checklist({ s, feesOk, go }) {
+  const { moduleOn } = useAuth();
+  const items = [
+    { done: s.classes > 0, text: `${s.classes} classes, ${s.sections} sections`, todo: 'Make the classes', tab: 'classes' },
+    { done: s.subjects > 0, text: `${s.subjects} subjects`, todo: 'Add the subjects', tab: 'subjects' },
+    moduleOn('hr') && { done: s.staff > 0, text: `${s.staff} staff`, todo: 'Add the teachers', tab: 'subjects' },
+    moduleOn('hr') && s.subjects > 0 && { done: !s.subjects_without_teacher, text: 'every subject has a teacher', todo: `${s.subjects_without_teacher} subject(s) without a teacher`, tab: 'subjects' },
+    feesOk && { done: s.fees > 0, text: `${s.fees} fees`, todo: 'Set the fees', tab: 'fees' },
+    moduleOn('timetable') && { done: s.periods > 0, text: `${s.periods} periods a day`, todo: 'Set the periods', tab: 'periods' },
+    { done: s.students > 0, text: `${s.students} students`, todo: 'Add the students', link: '/app/students/import' },
+  ].filter(Boolean);
+  const left = items.filter((x) => !x.done).length;
+  return (
+    <div className="card card-pad mb">
+      <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
+        <b className="small" style={{ marginRight: 4 }}>{left ? `${left} step(s) left:` : <><CircleCheck size={15} /> The school is set up</>}</b>
+        {items.map((x, i) => x.done
+          ? <Badge key={i} color="green" plain>✓ {x.text}</Badge>
+          : x.link ? <Link key={i} className="btn btn-xs" to={x.link}>{x.todo} →</Link>
+            : <button key={i} className="btn btn-xs" onClick={() => go(x.tab)}>{x.todo} →</button>)}
+      </div>
+      {moduleOn('timetable') && s.periods > 0 && s.subjects > 0 && <div className="tiny faint mt" style={{ marginTop: 6 }}>Ready for the time table: Time Table → <b>Make automatically</b> builds it from the subjects, teachers and periods.</div>}
+    </div>
+  );
+}
+
 export function QuickSetup() {
   const { can, moduleOn } = useAuth();
   const [tab, setTab] = useState('classes');
   const [refresh, setRefresh] = useState(0);
   const status = useFetch('/setup/status', null, [refresh, tab]).data;
   const feesOk = moduleOn('fees') && can('fees', true);
+  const ttOk = moduleOn('timetable') && can('timetable', true);
   const tabs = [
     { key: 'classes', label: '1. Classes & sections', icon: Layers },
     { key: 'subjects', label: '2. Subjects & teachers', icon: BookOpen },
     ...(feesOk ? [{ key: 'fees', label: '3. Fees', icon: IndianRupee }] : []),
+    ...(ttOk ? [{ key: 'periods', label: `${feesOk ? 4 : 3}. Periods`, icon: Clock }] : []),
     { key: 'excel', label: 'From Excel', icon: FileSpreadsheet },
   ];
   const done = () => setRefresh(refresh + 1);
   return (
     <>
       <PageHeader title="Quick Setup" subtitle="Make all classes, sections, subjects and fees of the school in a few minutes. Nothing that already exists is changed or made twice." />
-      {status && <div className="row mb" style={{ flexWrap: 'wrap', gap: 8 }}>
-        <Badge color="purple" plain>{status.classes} classes</Badge><Badge color="purple" plain>{status.sections} sections</Badge>
-        <Badge color="purple" plain>{status.subjects} subjects</Badge>{feesOk && <Badge color="purple" plain>{status.fees} fees</Badge>}
-        <span className="tiny faint">Next: add staff in <Link to="/app/hr/staff">Staff</Link>, then students in <Link to="/app/students/import">Import Students</Link>.</span>
-      </div>}
+      {status && <Checklist s={status} feesOk={feesOk} go={setTab} />}
       <Tabs tabs={tabs} value={tab} onChange={setTab} />
       <div className="mt">
         {tab === 'classes' && <StructureStep onDone={done} />}
         {tab === 'subjects' && <SubjectsStep />}
         {tab === 'fees' && feesOk && <FeesStep refresh={refresh} />}
+        {tab === 'periods' && ttOk && <PeriodsStep onDone={done} />}
         {tab === 'excel' && <ExcelStep onDone={done} />}
       </div>
     </>

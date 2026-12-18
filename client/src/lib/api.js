@@ -27,7 +27,20 @@ const SA_KEY = 'sms_super_token';
 export const getSuperToken = () => localStorage.getItem(SA_KEY);
 export const setSuperToken = (t) => (t ? localStorage.setItem(SA_KEY, t) : localStorage.removeItem(SA_KEY));
 
-async function request(method, url, body, opts = {}) {
+// A double click must not save twice (two receipts, two purchases…): while a change is on its way,
+// the very same request again gets the answer of the first one instead of being sent again.
+const inFlight = new Map();
+function request(method, url, body, opts = {}) {
+  if (method === 'GET' || body instanceof FormData) return send(method, url, body, opts);
+  let key;
+  try { key = `${opts.platform ? 'P' : activeSchool}|${method}|${url}|${body == null ? '' : JSON.stringify(body)}`; } catch { return send(method, url, body, opts); }
+  if (inFlight.has(key)) return inFlight.get(key);
+  const p = send(method, url, body, opts).finally(() => inFlight.delete(key));
+  inFlight.set(key, p);
+  return p;
+}
+
+async function send(method, url, body, opts = {}) {
   const headers = {};
   const token = opts.platform ? getSuperToken() : getToken();
   if (token) headers.Authorization = `Bearer ${token}`;

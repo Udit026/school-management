@@ -408,3 +408,12 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 
 /* audit log details */
 .code-box { background: var(--surface-2, #f6f7f9); border: 1px solid var(--border); border-radius: 8px; padding: 10px; font-size: 12px; max-height: 320px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
+
+/* phones: a table that is not inside .table-wrap scrolls sideways instead of making the whole page wider */
+@media (max-width: 760px) {
+  :not(.table-wrap) > table.table { display: block; overflow-x: auto; max-width: 100%; }
+  .recharts-legend-wrapper { max-width: 100%; }
+  .recharts-default-legend { display: flex; flex-wrap: wrap; justify-content: center; }
+}
+/* a grid cell may shrink below its content (wide tables then scroll inside it, not the page) */
+.grid > * { min-width: 0; }

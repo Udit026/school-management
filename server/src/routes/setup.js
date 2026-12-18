@@ -73,7 +73,9 @@ async function ensureStructure(c, items) {
       if (wantCode && (await c.query('SELECT 1 FROM courses WHERE LOWER(code)=LOWER($1)', [wantCode])).rowCount) throw bad(`Class code "${wantCode}" is already used by another class`);
       const code = wantCode ? (taken.add(wantCode.toLowerCase()), wantCode) : await uniqueCode(c, codeFor(name), taken);
       sort += 1;
-      course = (await c.query('INSERT INTO courses (name, code, sort_order, capacity) VALUES ($1,$2,$3,$4) RETURNING *', [name, code, it.sort_order != null && Number.isInteger(+it.sort_order) ? +it.sort_order : sort, cap || 40])).rows[0];
+      // the class's seats = seats of one section × number of sections (a class without sections: the seats given)
+      const classCap = (cap || 40) * Math.max(1, secNames.length);
+      course = (await c.query('INSERT INTO courses (name, code, sort_order, capacity) VALUES ($1,$2,$3,$4) RETURNING *', [name, code, it.sort_order != null && Number.isInteger(+it.sort_order) ? +it.sort_order : sort, classCap])).rows[0];
       out.classes_created.push(course.name);
     }
     const existing = (await c.query('SELECT name FROM sections WHERE course_id=$1', [course.id])).rows.map((x) => x.name);
@@ -242,12 +244,56 @@ r.put('/setup/fees', perm('fees', true), async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
+/* ---------- periods of the day ---------- */
+// { start:"08:00", minutes:40, count:8, breaks:[{ after:4, minutes:30, label:"Lunch" }], replace?, dry_run? }
+r.post('/setup/periods', perm('timetable', true), async (req, res, next) => {
+  try {
+    const b = req.body || {};
+    const m = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(String(b.start || ''));
+    if (!m) throw bad('Start time must be like 08:00');
+    const minutes = Number(b.minutes); const count = Number(b.count);
+    if (!(Number.isInteger(minutes) && minutes >= 10 && minutes <= 120)) throw bad('A period must be 10 to 120 minutes');
+    if (!(Number.isInteger(count) && count >= 1 && count <= 15)) throw bad('Periods in a day must be 1 to 15');
+    const breaks = Array.isArray(b.breaks) ? b.breaks : [];
+    for (const x of breaks) {
+      if (!x || !(Number.isInteger(+x.after) && +x.after >= 1 && +x.after < count)) throw bad('A break must come after one of the periods (not after the last)');
+      if (!(Number.isInteger(+x.minutes) && +x.minutes >= 5 && +x.minutes <= 120)) throw bad('A break must be 5 to 120 minutes');
+    }
+    if (new Set(breaks.map((x) => +x.after)).size !== breaks.length) throw bad('Two breaks after the same period');
+    let t = +m[1] * 60 + +m[2];
+    const hm = (x) => `${String(Math.floor(x / 60)).padStart(2, '0')}:${String(x % 60).padStart(2, '0')}`;
+    const rows = []; let no = 0;
+    for (let i = 1; i <= count; i++) {
+      no++; rows.push({ period_no: no, start_time: hm(t), end_time: hm(t + minutes), label: `Period ${i}`, is_break: false }); t += minutes;
+      const br = breaks.find((x) => +x.after === i);
+      if (br) { no++; rows.push({ period_no: no, start_time: hm(t), end_time: hm(t + +br.minutes), label: clean(br.label, 40) || 'Break', is_break: true }); t += +br.minutes; }
+    }
+    if (t > 24 * 60) throw bad('The day would end after midnight: start earlier or use fewer / shorter periods');
+    res.json(await maybeDry(!!b.dry_run, async (c) => {
+      const have = +(await c.query('SELECT COUNT(*) AS n FROM periods')).rows[0].n;
+      if (have) {
+        if (!b.replace) {
+          if (b.dry_run) return { periods: rows, ends_at: hm(t), existing: have, needs_replace: true };
+          throw bad(`This school already has ${have} periods. Tick "replace" to make them again`);
+        }
+        const used = +(await c.query('SELECT (SELECT COUNT(*) FROM timetable) + (SELECT COUNT(*) FROM substitutions) AS n')).rows[0].n;
+        if (used) throw bad('The time table already uses the periods. Change them one by one in Time Table → Periods & timings');
+        await c.query('DELETE FROM periods');
+      }
+      for (const x of rows) await c.query('INSERT INTO periods (period_no, start_time, end_time, label, is_break) VALUES ($1,$2,$3,$4,$5)', [x.period_no, x.start_time, x.end_time, x.label, x.is_break]);
+      return { periods: rows, ends_at: hm(t) };
+    }));
+  } catch (e) { next(e); }
+});
+
 /* ---------- does this school still need setting up? (for the dashboard's "get started" card) ---------- */
 r.get('/setup/status', perm('info', true), async (req, res, next) => {
   try {
     const n = await one(`SELECT (SELECT COUNT(*) FROM courses)::int AS classes, (SELECT COUNT(*) FROM sections)::int AS sections,
       (SELECT COUNT(*) FROM subjects)::int AS subjects, (SELECT COUNT(*) FROM fee_structures)::int AS fees,
-      (SELECT COUNT(*) FROM staff)::int AS staff, (SELECT COUNT(*) FROM students)::int AS students`);
+      (SELECT COUNT(*) FROM staff WHERE status='Active')::int AS staff, (SELECT COUNT(*) FROM students WHERE status='Active')::int AS students,
+      (SELECT COUNT(*) FROM periods WHERE NOT is_break)::int AS periods,
+      (SELECT COUNT(*) FROM subjects WHERE teacher_id IS NULL)::int AS subjects_without_teacher`);
     res.json(n);
   } catch (e) { next(e); }
 });

@@ -34,7 +34,7 @@ const ACTIONS = [
   [/^POST \/inventory\/transactions$/, 'Stock moved'], [/^POST \/transport\/enrollments\/\d+\/collect$/, 'Transport fee collected'],
   [/^POST \/canteen\/coupons\/\w+$/, 'Canteen coupons'], [/^PUT \/info\/school$/, 'School profile changed'], [/^POST \/sections\/bulk$/, 'Sections created'],
   [/^POST \/sections\/renumber$/, 'Roll numbers given again'], [/^POST \/setup\/structure$/, 'Classes & sections made (Quick Setup)'],
-  [/^POST \/setup\/subjects$/, 'Subjects made (Quick Setup)'], [/^PUT \/setup\/subjects$/, 'Subject teachers / periods changed'], [/^PUT \/setup\/fees$/, 'Fee structure saved (grid)'], [/^PUT \/auth\/password$/, 'Own password changed'], [/^PUT \/auth\/profile$/, 'Own profile changed'],
+  [/^POST \/setup\/subjects$/, 'Subjects made (Quick Setup)'], [/^PUT \/setup\/subjects$/, 'Subject teachers / periods changed'], [/^PUT \/setup\/fees$/, 'Fee structure saved (grid)'], [/^POST \/setup\/periods$/, 'Periods of the day made (Quick Setup)'], [/^PUT \/auth\/password$/, 'Own password changed'], [/^PUT \/auth\/profile$/, 'Own profile changed'],
 ];
 const VERB = { POST: 'Added', PUT: 'Changed', PATCH: 'Changed', DELETE: 'Deleted' };
 

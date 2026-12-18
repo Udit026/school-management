@@ -92,6 +92,18 @@ const ok = (c, m) => { if (!c) throw new Error(m || 'assertion failed'); };
     ok((await call('admin', 'GET', `/r/subjects/${subs[0].id}`)).periods_per_week === 6, 'a refused save changed something');
   });
 
+  console.log('Periods of the day');
+  await t('a standard day is previewed, refused over a used time table, and checked', async () => {
+    const pv = await call('admin', 'POST', '/setup/periods', { start: '08:00', minutes: 45, count: 8, breaks: [{ after: 4, minutes: 30, label: 'Lunch' }], dry_run: true });
+    ok(pv.dry_run && pv.periods.length === 9 && pv.ends_at === '14:30' && pv.periods[4].is_break, JSON.stringify(pv).slice(0, 200));
+    await call('admin', 'POST', '/setup/periods', { start: '08:00', minutes: 45, count: 8, replace: true }, 400); // demo time table uses them
+    await call('admin', 'POST', '/setup/periods', { start: '8am', minutes: 45, count: 8, dry_run: true }, 400);
+    await call('admin', 'POST', '/setup/periods', { start: '08:00', minutes: 45, count: 0, dry_run: true }, 400);
+    await call('admin', 'POST', '/setup/periods', { start: '08:00', minutes: 45, count: 8, breaks: [{ after: 8, minutes: 20 }], dry_run: true }, 400);
+    await call('admin', 'POST', '/setup/periods', { start: '22:00', minutes: 60, count: 8, dry_run: true }, 400);
+    await call('teacher', 'POST', '/setup/periods', { start: '08:00', minutes: 45, count: 8, dry_run: true }, 403);
+  });
+
   console.log('Fees grid');
   await t('the grid shows every class and fee type', async () => {
     const g = await call('accountant', 'GET', '/setup/fees');
