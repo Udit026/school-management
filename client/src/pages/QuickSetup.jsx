@@ -457,7 +457,7 @@ function ExcelStep({ onDone }) {
           <h3 style={{ marginTop: 0 }}>1. Get the file ready</h3>
           <p className="small muted">One class per row: <b>Class</b>, <b>Sections</b> (A, B, C), <b>Capacity</b>, <b>Subjects</b> (comma separated) and one column per fee, titled like <b>Tuition Fee (Monthly)</b>. Only Class is required.</p>
           <button className="btn" onClick={template}><Download size={16} /> Download template</button>
-          {!fees && <div className="tiny faint mt">Fee columns are skipped: fees are not in your plan or you cannot change them.</div>}
+          {!fees && <div className="tiny faint mt">Fee columns are skipped: the Fees module is off for your school or you cannot change them.</div>}
         </div>
         <div className="card card-pad">
           <h3 style={{ marginTop: 0 }}>2. Choose the file</h3>

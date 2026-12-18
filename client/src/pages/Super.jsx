@@ -108,7 +108,7 @@ function Credentials({ data, onClose }) {
 }
 
 /* ---------------- Add / Edit school ---------------- */
-const EMPTY = { copy_from: '', modules: null, name: '', code: '', admin_name: '', admin_username: 'admin', admin_password: '', admin_email: '', plan: 'Standard', max_students: '', expires_at: '', custom_domain: '', contact_name: '', contact_email: '', contact_phone: '', notes: '', demo_data: false };
+const EMPTY = { copy_from: '', modules: null, name: '', code: '', admin_name: '', admin_username: 'admin', admin_password: '', admin_email: '', max_students: '', expires_at: '', custom_domain: '', contact_name: '', contact_email: '', contact_phone: '', notes: '', demo_data: false };
 
 function SchoolForm({ school, schools = [], onClose, onSaved }) {
   const editing = !!school;
@@ -147,7 +147,6 @@ function SchoolForm({ school, schools = [], onClose, onSaved }) {
             <Field label="Admin password" hint="Leave empty to generate a strong password"><input className="input" value={v.admin_password} onChange={set('admin_password')} placeholder="auto-generate" /></Field>
           </>
         )}
-        <Field label="Plan"><select className="input" value={v.plan} onChange={set('plan')}>{['Trial', 'Starter', 'Standard', 'Premium', 'Demo'].map((x) => <option key={x}>{x}</option>)}</select></Field>
         <Field label="Max students" hint="Empty = unlimited"><input className="input" type="number" min="1" value={v.max_students} onChange={set('max_students')} /></Field>
         <Field label="Subscription valid till" hint="Empty = never expires. After this date the school is blocked."><input className="input" type="date" value={v.expires_at} onChange={set('expires_at')} /></Field>
         <Field label="Own domain (optional)" hint="e.g. portal.dpsschool.com (point it to this server)"><input className="input" value={v.custom_domain} onChange={set('custom_domain')} placeholder="portal.school.com" /></Field>
@@ -240,7 +239,7 @@ export function SuperPanel() {
   const columns = [
     { key: 'name', label: 'School', render: (s) => <div><b>{s.name}</b><div className="tiny faint">code: <b>{s.code}</b>{s.custom_domain ? ` · ${s.custom_domain}` : ''}</div></div> },
     { key: 'status', label: 'Status', render: (s) => (s.status !== 'active' ? <Badge color="red">Suspended</Badge> : s.expired ? <Badge color="red">Expired</Badge> : <Badge color="green">Active</Badge>) },
-    { key: 'plan', label: 'Plan', render: (s) => <div>{s.plan || '—'} <Badge plain color={s.modules ? 'orange' : 'green'}>{s.modules ? `${s.modules.length} modules` : 'Full'}</Badge><div className="tiny faint">{s.expires_at ? 'till ' + fmtDate(s.expires_at) : 'no expiry'}</div></div> },
+    { key: 'modules', label: 'Modules', render: (s) => <div><Badge plain color={s.modules ? 'orange' : 'green'}>{s.modules ? `${s.modules.length} modules` : 'Full'}</Badge><div className="tiny faint">{s.expires_at ? 'till ' + fmtDate(s.expires_at) : 'no expiry'}</div></div> },
     { key: 'students', label: 'Students', num: true, render: (s) => <span>{s.stats.students ?? '—'}{s.max_students ? <span className="faint"> / {s.max_students}</span> : ''}</span> },
     { key: 'staff', label: 'Staff', num: true, render: (s) => s.stats.staff ?? '—' },
     { key: 'size', label: 'Data', num: true, render: (s) => mb(s.stats.bytes) },
@@ -258,7 +257,7 @@ export function SuperPanel() {
       </div>
       <div className="content" style={{ margin: '0 auto' }}>
         <div className="page-head">
-          <div><h1>Schools</h1><p className="muted">Add schools, set plans, suspend or open any school.</p></div>
+          <div><h1>Schools</h1><p className="muted">Add schools, choose modules, suspend or open any school.</p></div>
           <button className="btn btn-primary" onClick={() => setModal({ type: 'add' })}><Plus size={16} /> Add school</button>
         </div>
         {!over ? <Loading /> : (

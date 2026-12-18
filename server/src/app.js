@@ -98,7 +98,7 @@ const MODULE_PATHS = [
 app.use('/api', (req, res, next) => {
   const { moduleOn } = require('./modules');
   const hit = MODULE_PATHS.find(([re]) => re.test(req.originalUrl));
-  if (hit && !moduleOn(hit[1], req.school && req.school.modules)) return res.status(403).json({ error: 'This module is not part of your school\'s plan', code: 'MODULE_OFF' });
+  if (hit && !moduleOn(hit[1], req.school && req.school.modules)) return res.status(403).json({ error: 'This module is not turned on for your school', code: 'MODULE_OFF' });
   next();
 });
 app.use('/api/lookup', require('./routes/lookup'));

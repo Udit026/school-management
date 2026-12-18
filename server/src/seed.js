@@ -578,7 +578,7 @@ async function main() {
   await db.query(fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8'));
   await populateDemo(db);
   await require('./migrate').setVersion(db);
-  await platform.registerSchool(db, { code: 'demo', name: 'Greenwood International School', schema_name: 's_demo', plan: 'Demo', admin_username: 'admin' });
+  await platform.registerSchool(db, { code: 'demo', name: 'Greenwood International School', schema_name: 's_demo', admin_username: 'admin' });
   await db.query('COMMIT');
   await platform.ensureSuperAdmin(db);
 

@@ -45,7 +45,7 @@ function NoAccess() {
 function Guard({ module, edit, roles, feature, children }) {
   const { can, user, moduleOn } = useAuth();
   if ((module && !moduleOn(module)) || (feature && !moduleOn(feature))) {
-    return <div className="card card-pad center" style={{ maxWidth: 520, margin: '40px auto' }}><ShieldAlert size={44} color="var(--muted)" /><h2>Not in your plan</h2><p className="muted">This module is not part of your school's plan. Please contact the school administrator.</p></div>;
+    return <div className="card card-pad center" style={{ maxWidth: 520, margin: '40px auto' }}><ShieldAlert size={44} color="var(--muted)" /><h2>Module not available</h2><p className="muted">This module is not turned on for your school. Please contact the school administrator.</p></div>;
   }
   if ((module && !can(module, edit)) || (roles && !roles.includes(user.role))) {
     return <div className="card card-pad center" style={{ maxWidth: 520, margin: '40px auto' }}><ShieldAlert size={44} color="var(--danger)" /><h2>Access denied</h2><p className="muted">Your role ({user.role}) does not have permission to {edit ? 'edit' : 'view'} this module. Contact the administrator.</p></div>;

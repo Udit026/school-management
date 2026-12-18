@@ -34,7 +34,7 @@ export function AuthProvider({ children }) {
     return edit ? p.edit : p.view;
   };
 
-  // is a module part of this school's plan (chosen by the Super Admin)?
+  // is a module turned on for this school (chosen by the Super Admin)?
   const moduleOn = (key) => { const list = state.me?.school?.modules; return !list || list.includes(key); };
 
   return <AuthCtx.Provider value={{ ...state, user: state.me?.user, academicYear: state.me?.school?.academic_year || '', login, logout, refresh, can, moduleOn }}>{children}</AuthCtx.Provider>;

@@ -26,7 +26,6 @@ async function createPlatformTables(c) {
       name VARCHAR(200) NOT NULL,
       schema_name VARCHAR(63) UNIQUE NOT NULL,
       status VARCHAR(20) NOT NULL DEFAULT 'active',
-      plan VARCHAR(50) DEFAULT 'Standard',
       max_students INT,
       expires_at DATE,
       custom_domain VARCHAR(200) UNIQUE,
@@ -39,6 +38,8 @@ async function createPlatformTables(c) {
     );
     -- modules the school has bought; NULL = the full system (see modules.js)
     ALTER TABLE platform.schools ADD COLUMN IF NOT EXISTS modules TEXT[];
+    -- the old "plan" label is not used any more (max_students, expires_at and modules do the real work)
+    ALTER TABLE platform.schools DROP COLUMN IF EXISTS plan;
     -- wrong password counter, shared by every server instance (Vercel runs many)
     CREATE TABLE IF NOT EXISTS platform.login_failures (
       key TEXT PRIMARY KEY,
@@ -71,7 +72,7 @@ async function ensurePlatform() {
     const legacy = await raw.query(`SELECT to_regclass('public.users') AS u, to_regclass('public.school_info') AS i`);
     if (legacy.rows[0].u && legacy.rows[0].i) {
       const info = await raw.query('SELECT name FROM public.school_info WHERE id=1');
-      await registerSchool(raw, { code: 'demo', name: (info.rows[0] && info.rows[0].name) || 'Demo School', schema_name: 'public', plan: 'Demo', admin_username: 'admin' });
+      await registerSchool(raw, { code: 'demo', name: (info.rows[0] && info.rows[0].name) || 'Demo School', schema_name: 'public', admin_username: 'admin' });
       console.log('✔ Existing school data registered as school "demo"');
     }
   }
@@ -143,7 +144,7 @@ async function provisionSchool(o) {
     }
     await setVersion(c);
     const school = await registerSchool(c, {
-      code, name, schema_name: schema, plan: o.plan || 'Standard', max_students: o.max_students ? +o.max_students : null,
+      code, name, schema_name: schema, max_students: o.max_students ? +o.max_students : null,
       expires_at: o.expires_at || null, custom_domain: o.custom_domain ? String(o.custom_domain).toLowerCase() : null, admin_username: adminUsername,
       contact_name: o.contact_name || null, contact_email: o.contact_email || null, contact_phone: o.contact_phone || null, notes: o.notes || null, modules,
     });

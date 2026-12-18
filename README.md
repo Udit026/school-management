@@ -63,8 +63,8 @@ Nothing is shared between schools; a login token only works inside its own schoo
 **Super Admin panel (you, the platform owner):** `http://localhost:5173/super`  (default login `superadmin` / `super123` - change it
 from the panel). From there you can:
 
-* add a new school (name, code, admin login, plan, max students, valid-till date, own domain) - clean and empty (the school then creates its own classes and sections), or with demo data
-* open any school as its admin, reset the school admin password, edit the plan, suspend / activate, delete a school
+* add a new school (name, code, admin login, modules, max students, valid-till date, own domain) - clean and empty (the school then creates its own classes and sections), or with demo data
+* open any school as its admin, reset the school admin password, edit its modules and limits, suspend / activate, delete a school
 * see students / staff / data size / last login of every school
 
 **How a school is opened**
@@ -255,7 +255,7 @@ With the server running:
 
 ```bash
 npm test            # 95 end-to-end API tests for every module & workflow incl. sections and data-safety rules (demo school)
-npm run test:multi  # 27 multi-school tests: isolation, tokens, plan limits, suspend, backups
+npm run test:multi  # 27 multi-school tests: isolation, tokens, student limits, suspend, backups
 npm run test:features # 39 tests: calendar, homework, substitutes, datesheet / admit card / report card, grading, concessions, late fee, import
 npm run test:modules # 12 tests: modules per school (fees-only school, closed modules, giving them back)
 npm run test:robustness # 12 tests: bad input gets a clear 400, never a server error

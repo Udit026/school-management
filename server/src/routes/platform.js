@@ -114,8 +114,8 @@ r.put('/schools/:id', async (req, res, next) => {
     const mods = 'modules' in b ? require('../modules').normalizeModules(b.modules) : undefined; // checked before anything is saved
     const dom = b.custom_domain ? String(b.custom_domain).trim().toLowerCase() : null;
     if (dom && (await pone('SELECT 1 FROM platform.schools WHERE custom_domain=$1 AND id<>$2', [dom, s.id]))) return bad(res, 'This domain is already used by another school');
-    const u = await pone(`UPDATE platform.schools SET name=COALESCE($1,name), plan=$2, max_students=$3, expires_at=$4, custom_domain=$5, contact_name=$6, contact_email=$7, contact_phone=$8, notes=$9 WHERE id=$10 RETURNING *`,
-      [b.name ? String(b.name).trim() : null, b.plan || null, b.max_students ? +b.max_students : null, b.expires_at || null, dom, b.contact_name || null, b.contact_email || null, b.contact_phone || null, b.notes || null, s.id]);
+    const u = await pone(`UPDATE platform.schools SET name=COALESCE($1,name), max_students=$2, expires_at=$3, custom_domain=$4, contact_name=$5, contact_email=$6, contact_phone=$7, notes=$8 WHERE id=$9 RETURNING *`,
+      [b.name ? String(b.name).trim() : null, b.max_students ? +b.max_students : null, b.expires_at || null, dom, b.contact_name || null, b.contact_email || null, b.contact_phone || null, b.notes || null, s.id]);
     if (b.name) await pquery(`UPDATE ${qi(s.schema_name)}.school_info SET name=$1 WHERE id=1`, [String(b.name).trim()]).catch(() => {});
     // modules change only when they are sent
     let row = u;

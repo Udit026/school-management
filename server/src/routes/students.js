@@ -342,7 +342,7 @@ r.put('/:id', perm('students', true), async (req, res, next) => {
         data.section = await resolveSection(client, courseId, 'section' in data ? data.section : cur.section, { newAssignment: classChanged });
       }
       const section = 'section' in data ? data.section : cur.section;
-      // re-activating a student (e.g. re-admission) counts towards the plan limit and the section capacity
+      // re-activating a student (e.g. re-admission) counts towards the student limit and the section capacity
       const becomesActive = status === 'Active' && cur.status !== 'Active';
       if (becomesActive) await assertStudentQuota(req, 1, client);
       if (status === 'Active' && (classChanged || becomesActive)) await assertSectionCapacity(client, courseId, section, 1, [cur.id]);

@@ -34,7 +34,7 @@ function normalizeModules(input) {
   return OPTIONAL.filter((k) => set.has(k));
 }
 
-// is a module part of this school's plan? (list = the school's stored list; null/undefined = everything)
+// is a module turned on for this school? (list = the school's stored list; null/undefined = everything)
 const moduleOn = (key, list) => !list || CORE.includes(key) || list.includes(key);
 const enabledModules = (list) => MODULES.map((m) => m.key).filter((k) => moduleOn(k, list));
 

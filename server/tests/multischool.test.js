@@ -103,7 +103,7 @@ const withHost = (host, url) => new Promise((resolve, reject) => {
     ok(rowB.can_view === row.can_view && rowB.can_edit === row.can_edit, 'permission leaked to school B');
   });
 
-  console.log('Plan limit & codes');
+  console.log('Student limit & codes');
   let courseA;
   await t('student quota (max 2) is enforced', async () => {
     courseA = ((await call({ school: 'tmpa', token: adminA, url: '/r/courses' })).rows || []).find((x) => x.name === 'Only In Alpha').id;

@@ -41,7 +41,7 @@ const CODE = 'modtest' + Math.floor(Math.random() * 1e5);
     await call(sa, 'PUT', `/platform/schools/${school.id}`, { modules: ['fees'] });
   });
   await t('editing other details keeps the modules', async () => {
-    const u = await call(sa, 'PUT', `/platform/schools/${school.id}`, { name: 'Module Test School', plan: 'Starter' });
+    const u = await call(sa, 'PUT', `/platform/schools/${school.id}`, { name: 'Module Test School' });
     ok(JSON.stringify(u.modules) === '["fees"]', JSON.stringify(u.modules));
   });
 

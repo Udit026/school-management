@@ -297,12 +297,12 @@ async function notify(userId, title, message, link) {
   await one('INSERT INTO notifications (user_id, title, message, link) VALUES ($1,$2,$3,$4) RETURNING id', [userId, title, message, link || null]);
 }
 
-// Plan limit: a school may not have more active students than its plan allows (set by the platform owner)
+// Student limit: a school may not have more active students than its Max students (set by the platform owner)
 async function assertStudentQuota(req, adding = 1, c) {
   const max = req.school && req.school.max_students;
   if (!max || adding <= 0) return;
   const n = await q1(c, `SELECT COUNT(*)::int AS n FROM students WHERE status='Active'`);
-  if (n.n + adding > max) throw Object.assign(new Error(`Student limit of your plan (${max}) reached. Please contact support to upgrade.`), { status: 403 });
+  if (n.n + adding > max) throw Object.assign(new Error(`Student limit of your school (${max}) reached. Please contact support to increase it.`), { status: 403 });
 }
 
 module.exports = {
